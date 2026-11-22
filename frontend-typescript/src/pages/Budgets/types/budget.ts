@@ -224,6 +224,11 @@ export interface FundingReceiptCreate {
   received_at: string;
 }
 
+export interface FundingReceiptUpdate {
+  amount?: number;
+  received_at?: string;
+}
+
 export interface CurrencyConversion {
   id: string;
   budget_id?: string;
@@ -241,6 +246,12 @@ export interface CurrencyConversionCreate {
   donor_amount: number;
   local_amount: number;
   converted_at: string;
+}
+
+export interface CurrencyConversionUpdate {
+  donor_amount?: number;
+  local_amount?: number;
+  converted_at?: string;
 }
 
 // Per-currency balances only — never blended into one figure, per

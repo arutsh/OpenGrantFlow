@@ -14,9 +14,11 @@ from app.crud.budget_crud import (
     delete_budget,
     get_funded_budgets_summary,
     get_funded_grantees,
-    recalculate_budget_total,
+    reload_total_amount,
 )
 from app.crud.budget_line_crud import bulk_create_budget_lines
+from app.crud.currency_conversion_crud import list_currency_conversions
+from app.crud.funding_receipt_crud import list_funding_receipts
 from app.services.budget_category_services import get_or_create_categories_by_names_service
 from app.crud.dashboard_crud import (
     count_budgets_by_status,
@@ -37,7 +39,7 @@ from app.schemas.budget_schema import (
     BudgetCreate,
     BudgetStatus,
     BudgetStatusCount,
-    BudgetUpdate,
+    BudgetUpdateResponse,
     CurrencyAmount,
     ConversionProgress,
     BudgetBreakdownRow,
@@ -105,7 +107,6 @@ async def create_budget_service(
         actual_currency=budget.actual_currency,
         start_date=budget.start_date,
         duration_months=budget.duration_months,
-        total_amount=budget.total_amount,
         donor_total_amount=budget.donor_total_amount,
         estimated_exchange_rate=budget.estimated_exchange_rate,
         load_lines=include_user_datails,
@@ -327,6 +328,15 @@ async def update_budget_service(budget_id: UUID, budget: BudgetCreate, valid_use
             raise DomainError(
                 "Cannot revert to draft while the budget has a submitted, approved, "
                 "or rejected report",
+                status.HTTP_400_BAD_REQUEST,
+            )
+        # Ledger rows are FK'd to the budget with no cascade; reverting would orphan them.
+        if await list_funding_receipts(db, budget_id) or await list_currency_conversions(
+            db, budget_id
+        ):
+            raise DomainError(
+                "Cannot revert to draft while the budget has funding receipts or currency "
+                "conversions. Edit, delete, or reset them in the currency ledger section first.",
                 status.HTTP_400_BAD_REQUEST,
             )
         # session.delete only — not crud.delete_report, which commits per
@@ -607,7 +617,7 @@ async def create_budget_with_lines_service(
             # Fall back to the org's default currency (Decision 8); errors propagate, no silent GBP.
             local_currency = (await get_customer_cached(owner_id)).get("currency")
 
-        # commit=False throughout: budget + categories + lines + total are flushed only,
+        # commit=False throughout: budget + categories + lines are flushed only,
         # one db.commit() below makes the whole operation atomic (design.md Decision 5).
         new_budget = await create_budget_service(
             BudgetCreate(
@@ -649,7 +659,6 @@ async def create_budget_with_lines_service(
         created_lines = await bulk_create_budget_lines(
             db, valid_user["user_id"], new_budget.id, line_specs, commit=False
         )
-        await recalculate_budget_total(db, new_budget.id, commit=False)
 
         # Excel-import provenance, set only by chat's import-excel orchestration.
         if any(
@@ -667,6 +676,7 @@ async def create_budget_with_lines_service(
             new_budget.excel_import_lines_locked_count = request.excel_import_lines_locked_count
 
         await db.commit()
+        await reload_total_amount(db, new_budget)
 
         from app.schemas.budget_line_schema import BudgetLine
 
@@ -719,20 +729,10 @@ def _can_save_as_template(budget: BudgetModel) -> bool:
     return all(line.updated_at is None for line in budget.lines)
 
 
-def _budget_update_response(budget: BudgetModel) -> BudgetUpdate:
-    """PATCH /budgets/{id} response shape (response_model=BudgetUpdate).
-
-    Unlike Budget/BudgetWithLines — which are always built from an already-
-    enriched dict via populate_budget_with_user_details — handing the raw ORM
-    object straight to response_model=BudgetUpdate raises a pydantic
-    ValidationError (BudgetBase has no `from_attributes` config). Building a
-    real BudgetUpdate instance here also lets confirmed_at (a real column,
-    but excluded from BudgetBase) and estimated_local_cap (never a column at
-    all) round-trip on this response, matching what a follow-up GET would
-    return instead of leaving the caller with stale values until it
-    refetches.
-    """
-    return BudgetUpdate(
+def _budget_update_response(budget: BudgetModel) -> BudgetUpdateResponse:
+    """PATCH/restore response, including derived fields (estimated_local_cap,
+    can_save_as_template) so the caller isn't left with stale values until it refetches."""
+    return BudgetUpdateResponse(
         id=budget.id,
         name=budget.name,
         owner_id=budget.owner_id,

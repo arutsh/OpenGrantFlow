@@ -5,7 +5,11 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import UUID
 
-from app.models.currency_ledger import CurrencyConversionModel, ReportLineConversionAllocationModel
+from app.models.currency_ledger import (
+    CurrencyConversionModel,
+    FundingReceiptModel,
+    ReportLineConversionAllocationModel,
+)
 from app.models.report import ReportLineModel, ReportModel
 
 
@@ -47,6 +51,61 @@ async def list_currency_conversions(
         query = query.where(CurrencyConversionModel.budget_id == budget_id)
     result = await session.execute(query.order_by(CurrencyConversionModel.converted_at))
     return list(result.scalars().all())
+
+
+async def update_currency_conversion(
+    session: AsyncSession,
+    conversion: CurrencyConversionModel,
+    donor_amount: Decimal | None = None,
+    local_amount: Decimal | None = None,
+    converted_at: date | None = None,
+) -> CurrencyConversionModel:
+    if donor_amount is not None:
+        conversion.donor_amount = donor_amount
+    if local_amount is not None:
+        conversion.local_amount = local_amount
+    if converted_at is not None:
+        conversion.converted_at = converted_at
+    await session.commit()
+    return conversion
+
+
+async def delete_currency_conversion(
+    session: AsyncSession, conversion: CurrencyConversionModel
+) -> bool:
+    await session.delete(conversion)
+    await session.commit()
+    return True
+
+
+async def delete_ledger_for_budget(session: AsyncSession, budget_id: UUID) -> tuple[int, int]:
+    """Deletes a budget's allocations, conversions and receipts in one commit; the
+    allocation FK has no ON DELETE CASCADE, so allocations must go first."""
+    conversion_ids = select(CurrencyConversionModel.id).where(
+        CurrencyConversionModel.budget_id == budget_id
+    )
+    await session.execute(
+        delete(ReportLineConversionAllocationModel).where(
+            ReportLineConversionAllocationModel.conversion_id.in_(conversion_ids)
+        )
+    )
+    conversions = await session.execute(
+        delete(CurrencyConversionModel).where(CurrencyConversionModel.budget_id == budget_id)
+    )
+    receipts = await session.execute(
+        delete(FundingReceiptModel).where(FundingReceiptModel.budget_id == budget_id)
+    )
+    await session.commit()
+    return receipts.rowcount, conversions.rowcount
+
+
+async def count_allocations_for_conversion(session: AsyncSession, conversion_id: UUID) -> int:
+    result = await session.execute(
+        select(func.count()).where(
+            ReportLineConversionAllocationModel.conversion_id == conversion_id
+        )
+    )
+    return result.scalar_one()
 
 
 async def create_allocation(

@@ -10,7 +10,9 @@ from app.db.session import get_db
 from app.schemas.budget_schema import (
     BudgetCreate,
     BudgetUpdate,
+    BudgetUpdateResponse,
     BudgetWithLines,
+    CurrencyOption,
     FundedBudgetsSummary,
     GranteeSummary,
     FundedBudgetListItem,
@@ -42,6 +44,7 @@ from app.services.excel_import_service import prepare_excel_import_service
 from app.services.export_template_service import list_candidate_templates
 from app.crud.budget_crud import get_budgets_by_creator
 from shared.observability import set_span_attributes
+from shared.services.currency_service import get_all_currencies
 from shared.security.dependencies import get_validated_user
 from shared.storage.storage_service import safe_content_disposition
 
@@ -95,6 +98,12 @@ async def get_dashboard_summary_endpoint(
     return await get_grantee_dashboard_summary_service(valid_user.get("customer_id"), db)
 
 
+@router.get("/currencies", response_model=list[CurrencyOption])
+async def list_currencies_endpoint(valid_user=Depends(get_validated_user)):
+    currencies = sorted(get_all_currencies(), key=lambda c: c["code"])
+    return [{"code": c["code"], "name": c["name"]} for c in currencies]
+
+
 @router.get("/{budget_id}", response_model=BudgetWithLines)
 async def get_budget_endpoint(
     budget_id: UUID,
@@ -137,7 +146,7 @@ async def list_budget_export_templates_endpoint(
     return await list_candidate_templates(db, valid_user, budget)
 
 
-@router.patch("/{budget_id}", response_model=BudgetUpdate)
+@router.patch("/{budget_id}", response_model=BudgetUpdateResponse)
 async def update_budget_endpoint(
     budget_id: UUID,
     budget: BudgetUpdate,
@@ -166,7 +175,7 @@ async def save_budget_as_template_endpoint(
     return template
 
 
-@router.post("/{budget_id}/restore", response_model=BudgetUpdate)
+@router.post("/{budget_id}/restore", response_model=BudgetUpdateResponse)
 async def restore_budget_endpoint(
     budget_id: UUID,
     db: AsyncSession = Depends(get_db),

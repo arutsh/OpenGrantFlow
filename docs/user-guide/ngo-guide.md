@@ -53,6 +53,15 @@ Open Grant Flow tracks money in up to three currency contexts at once, deliberat
 
 Separately, once a budget is confirmed, you can record real **funding receipts** (money that's actually landed) and real **currency conversions** (an actual bank FX transaction, with the rate derived from the two real amounts — not typed in). As you log expenses against reports, each expense draws down against these real conversion "lots", oldest first, so you can always trace which specific bank conversion funded which expense. If an expense is bigger than what's been converted so far, it's still recorded — Open Grant Flow won't block an overspend, it just shows the shortfall honestly, and a later conversion will automatically settle it retroactively.
 
+### Correcting the ledger
+Made a typo? Only the budget owner can correct the ledger; donors see it read-only.
+
+- **Funding receipts** can always be edited or deleted from the ledger history, because nothing else depends on them.
+- **Currency conversions** can be edited or deleted only until they've funded an expense. After that, an expense's audit trail points at that conversion, so Open Grant Flow refuses the change and tells you why.
+- **Reset Ledger** deletes every funding receipt and currency conversion on the budget, along with the expense-to-conversion links. Use it when the ledger needs to start over, for example after entering the wrong donor currency. You'll be asked to confirm first, and it can't be undone.
+
+**Cancel Confirmation** (moving a confirmed budget back to Draft) is blocked while the ledger has any receipts or conversions. Edit, delete, or reset them first.
+
 ## 5. Reports & receipts
 
 ### Creating a report

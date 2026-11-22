@@ -2,8 +2,10 @@ import gatewayApi from "@/api/gatewayApi";
 import {
   FundingReceipt,
   FundingReceiptCreate,
+  FundingReceiptUpdate,
   CurrencyConversion,
   CurrencyConversionCreate,
+  CurrencyConversionUpdate,
   LedgerBalance,
 } from "@/pages/Budgets/types/budget";
 
@@ -25,6 +27,18 @@ export const listFundingReceiptsByBudget = async (
   return data;
 };
 
+export const updateFundingReceipt = async (
+  receiptId: string,
+  receipt: FundingReceiptUpdate
+): Promise<FundingReceipt> => {
+  const { data } = await gatewayApi.patch(`/funding-receipts/${receiptId}`, receipt);
+  return data;
+};
+
+export const deleteFundingReceipt = async (receiptId: string): Promise<void> => {
+  await gatewayApi.delete(`/funding-receipts/${receiptId}`);
+};
+
 // Currency conversions
 
 export const createCurrencyConversion = async (
@@ -40,6 +54,25 @@ export const listCurrencyConversionsByBudget = async (
   const { data } = await gatewayApi.get(
     `/currency-conversions/by-budget/${budgetId}`
   );
+  return data;
+};
+
+export const updateCurrencyConversion = async (
+  conversionId: string,
+  conversion: CurrencyConversionUpdate
+): Promise<CurrencyConversion> => {
+  const { data } = await gatewayApi.patch(`/currency-conversions/${conversionId}`, conversion);
+  return data;
+};
+
+export const deleteCurrencyConversion = async (conversionId: string): Promise<void> => {
+  await gatewayApi.delete(`/currency-conversions/${conversionId}`);
+};
+
+export const resetLedger = async (
+  budgetId: string
+): Promise<{ receipts_deleted: number; conversions_deleted: number }> => {
+  const { data } = await gatewayApi.post(`/currency-conversions/reset/${budgetId}`);
   return data;
 };
 

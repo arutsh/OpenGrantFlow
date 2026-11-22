@@ -15,13 +15,22 @@ from sqlalchemy import select
 
 from app.models.budget import BudgetModel, BudgetLineModel
 from app.models.report import ReportModel
-from app.models.currency_ledger import ReportLineConversionAllocationModel
+from app.models.currency_ledger import (
+    CurrencyConversionModel,
+    FundingReceiptModel,
+    ReportLineConversionAllocationModel,
+)
 from app.crud.currency_conversion_crud import list_unconsumed_lots, list_unsatisfied_report_lines
 from app.crud.report_line_crud import list_report_lines
 from app.schemas.budget_schema import BudgetStatus
 from app.schemas.report_schema import ReportStatus
 from app.schemas.report_line_schema import ReportLineCreate, ReportLineUpdate
-from app.schemas.currency_ledger_schema import FundingReceiptCreate, CurrencyConversionCreate
+from app.schemas.currency_ledger_schema import (
+    CurrencyConversionCreate,
+    CurrencyConversionUpdate,
+    FundingReceiptCreate,
+    FundingReceiptUpdate,
+)
 from app.services.report_line_services import (
     create_report_line_service,
     update_report_line_service,
@@ -33,6 +42,11 @@ from app.services.currency_ledger_services import (
     get_ledger_balance_service,
     list_funding_receipts_service,
     list_currency_conversions_service,
+    update_receipt_service,
+    delete_receipt_service,
+    update_conversion_service,
+    delete_conversion_service,
+    reset_ledger_service,
 )
 from tests.factories.user import ValidUserFactory
 
@@ -443,3 +457,243 @@ class TestFunderCanViewButNotRecord:
                     converted_at=date(2026, 1, 5),
                 ),
             )
+
+
+@pytest.mark.anyio
+class TestFundingReceiptCorrection:
+    async def test_owner_updates_receipt_and_balance_reflects_it(self, db):
+        budget = await _make_budget(db)
+        receipt = await _record_receipt(db, budget, 1000.0, date(2026, 1, 5))
+
+        updated = await update_receipt_service(
+            db,
+            _valid_user(),
+            receipt.id,
+            FundingReceiptUpdate(amount=1200.0, received_at=date(2026, 1, 6)),
+        )
+
+        assert updated.amount == Decimal("1200")
+        assert updated.received_at == date(2026, 1, 6)
+        balance = await get_ledger_balance_service(db, _valid_user(), budget.id)
+        assert balance.donor_balance == Decimal("1200")
+
+    async def test_partial_update_keeps_omitted_fields(self, db):
+        budget = await _make_budget(db)
+        receipt = await _record_receipt(db, budget, 1000.0, date(2026, 1, 5))
+
+        updated = await update_receipt_service(
+            db, _valid_user(), receipt.id, FundingReceiptUpdate(amount=900.0)
+        )
+
+        assert updated.amount == Decimal("900")
+        assert updated.received_at == date(2026, 1, 5)
+
+    async def test_owner_deletes_receipt_and_balance_drops_it(self, db):
+        budget = await _make_budget(db)
+        keep = await _record_receipt(db, budget, 300.0, date(2026, 1, 5))
+        gone = await _record_receipt(db, budget, 700.0, date(2026, 1, 6))
+
+        assert await delete_receipt_service(db, _valid_user(), gone.id) is True
+
+        receipts = await list_funding_receipts_service(db, _valid_user(), budget.id)
+        assert [r.id for r in receipts] == [keep.id]
+        balance = await get_ledger_balance_service(db, _valid_user(), budget.id)
+        assert balance.donor_balance == Decimal("300")
+
+    async def test_funder_cannot_update_or_delete_a_receipt(self, db):
+        budget = await _make_budget(db, funding_customer_id=FUNDER_ID)
+        receipt = await _record_receipt(db, budget, 1000.0, date(2026, 1, 5))
+
+        with pytest.raises(PermissionDenied):
+            await update_receipt_service(
+                db, _valid_user(FUNDER_ID), receipt.id, FundingReceiptUpdate(amount=1.0)
+            )
+        with pytest.raises(PermissionDenied):
+            await delete_receipt_service(db, _valid_user(FUNDER_ID), receipt.id)
+
+        assert receipt.amount == Decimal("1000")
+
+    async def test_stranger_cannot_update_or_delete_a_receipt(self, db):
+        budget = await _make_budget(db)
+        receipt = await _record_receipt(db, budget, 1000.0, date(2026, 1, 5))
+
+        with pytest.raises(DomainError):
+            await update_receipt_service(
+                db, _valid_user(STRANGER_ID), receipt.id, FundingReceiptUpdate(amount=1.0)
+            )
+        with pytest.raises(DomainError):
+            await delete_receipt_service(db, _valid_user(STRANGER_ID), receipt.id)
+
+    async def test_unknown_receipt_is_rejected(self, db):
+        with pytest.raises(DomainError):
+            await delete_receipt_service(db, _valid_user(), uuid4())
+
+
+@pytest.mark.anyio
+class TestCurrencyConversionCorrection:
+    async def test_owner_updates_unallocated_conversion_and_rate_follows(self, db):
+        budget = await _make_budget(db)
+        conversion = await _record_conversion(
+            db, budget, donor_amount=500.0, local_amount=550.0, converted_at=date(2026, 1, 2)
+        )
+
+        updated = await update_conversion_service(
+            db,
+            _valid_user(),
+            conversion.id,
+            CurrencyConversionUpdate(
+                donor_amount=400.0, local_amount=500.0, converted_at=date(2026, 1, 3)
+            ),
+        )
+
+        assert updated.donor_amount == Decimal("400")
+        assert updated.local_amount == Decimal("500")
+        assert updated.converted_at == date(2026, 1, 3)
+        assert updated.donor_amount / updated.local_amount == Decimal("0.8")
+        balance = await get_ledger_balance_service(db, _valid_user(), budget.id)
+        assert balance.local_balance == Decimal("500")
+
+    async def test_partial_update_keeps_omitted_fields(self, db):
+        budget = await _make_budget(db)
+        conversion = await _record_conversion(
+            db, budget, donor_amount=500.0, local_amount=550.0, converted_at=date(2026, 1, 2)
+        )
+
+        updated = await update_conversion_service(
+            db, _valid_user(), conversion.id, CurrencyConversionUpdate(local_amount=600.0)
+        )
+
+        assert updated.donor_amount == Decimal("500")
+        assert updated.local_amount == Decimal("600")
+        assert updated.converted_at == date(2026, 1, 2)
+
+    async def test_owner_deletes_unallocated_conversion_and_balance_drops_it(self, db):
+        budget = await _make_budget(db)
+        keep = await _record_conversion(
+            db, budget, donor_amount=200.0, local_amount=220.0, converted_at=date(2026, 1, 2)
+        )
+        gone = await _record_conversion(
+            db, budget, donor_amount=300.0, local_amount=330.0, converted_at=date(2026, 1, 5)
+        )
+
+        assert await delete_conversion_service(db, _valid_user(), gone.id) is True
+
+        conversions = await list_currency_conversions_service(db, _valid_user(), budget.id)
+        assert [c.id for c in conversions] == [keep.id]
+        balance = await get_ledger_balance_service(db, _valid_user(), budget.id)
+        assert balance.local_balance == Decimal("220")
+
+    async def test_directly_consumed_conversion_is_locked(self, db):
+        budget = await _make_budget(db)
+        budget_line = await _make_budget_line(db, budget.id)
+        report = await _make_report(db, budget.id)
+        conversion = await _record_conversion(
+            db, budget, donor_amount=500.0, local_amount=550.0, converted_at=date(2026, 1, 2)
+        )
+        await _make_expense(db, report, budget_line, amount=100.0)
+
+        with pytest.raises(DomainError):
+            await update_conversion_service(
+                db, _valid_user(), conversion.id, CurrencyConversionUpdate(local_amount=1.0)
+            )
+        with pytest.raises(DomainError):
+            await delete_conversion_service(db, _valid_user(), conversion.id)
+
+        await db.refresh(conversion)
+        assert conversion.local_amount == Decimal("550")
+
+    async def test_backfilling_conversion_is_locked(self, db):
+        budget = await _make_budget(db)
+        budget_line = await _make_budget_line(db, budget.id)
+        report = await _make_report(db, budget.id)
+        # No lot yet, so the expense stays unsatisfied until the conversion backfills it.
+        await _make_expense(db, report, budget_line, amount=100.0)
+        conversion = await _record_conversion(
+            db, budget, donor_amount=500.0, local_amount=550.0, converted_at=date(2026, 1, 2)
+        )
+
+        with pytest.raises(DomainError):
+            await update_conversion_service(
+                db, _valid_user(), conversion.id, CurrencyConversionUpdate(local_amount=1.0)
+            )
+        with pytest.raises(DomainError):
+            await delete_conversion_service(db, _valid_user(), conversion.id)
+
+    async def test_funder_cannot_update_or_delete_a_conversion(self, db):
+        budget = await _make_budget(db, funding_customer_id=FUNDER_ID)
+        conversion = await _record_conversion(
+            db, budget, donor_amount=500.0, local_amount=550.0, converted_at=date(2026, 1, 2)
+        )
+
+        with pytest.raises(PermissionDenied):
+            await update_conversion_service(
+                db,
+                _valid_user(FUNDER_ID),
+                conversion.id,
+                CurrencyConversionUpdate(local_amount=1.0),
+            )
+        with pytest.raises(PermissionDenied):
+            await delete_conversion_service(db, _valid_user(FUNDER_ID), conversion.id)
+
+    async def test_unknown_conversion_is_rejected(self, db):
+        with pytest.raises(DomainError):
+            await delete_conversion_service(db, _valid_user(), uuid4())
+
+
+@pytest.mark.anyio
+class TestLedgerReset:
+    async def test_reset_clears_receipts_conversions_and_allocations(self, db):
+        budget = await _make_budget(db)
+        budget_line = await _make_budget_line(db, budget.id)
+        report = await _make_report(db, budget.id)
+        await _record_receipt(db, budget, amount=500.0, received_at=date(2026, 1, 1))
+        await _record_conversion(
+            db, budget, donor_amount=500.0, local_amount=550.0, converted_at=date(2026, 1, 2)
+        )
+        expense = await _make_expense(db, report, budget_line, amount=100.0)
+        assert await _allocations_for(db, expense.id)
+
+        result = await reset_ledger_service(db, _valid_user(), budget.id)
+
+        assert result == {"receipts_deleted": 1, "conversions_deleted": 1}
+        assert await list_funding_receipts_service(db, _valid_user(), budget.id) == []
+        assert await list_currency_conversions_service(db, _valid_user(), budget.id) == []
+        assert await _allocations_for(db, expense.id) == []
+        balance = await get_ledger_balance_service(db, _valid_user(), budget.id)
+        assert balance.donor_balance == Decimal(0)
+        # Expenses survive the reset, now unsatisfied, so local balance shows them as overspend.
+        assert balance.local_balance == Decimal("-100")
+
+    async def test_reset_leaves_other_budgets_untouched(self, db):
+        budget = await _make_budget(db)
+        other = await _make_budget(db)
+        await _record_receipt(db, budget, amount=500.0, received_at=date(2026, 1, 1))
+        await _record_receipt(db, other, amount=700.0, received_at=date(2026, 1, 1))
+        await _record_conversion(
+            db, other, donor_amount=100.0, local_amount=110.0, converted_at=date(2026, 1, 2)
+        )
+
+        await reset_ledger_service(db, _valid_user(), budget.id)
+
+        assert len(await list_funding_receipts_service(db, _valid_user(), other.id)) == 1
+        assert len(await list_currency_conversions_service(db, _valid_user(), other.id)) == 1
+
+    async def test_reset_on_empty_ledger_is_a_no_op(self, db):
+        budget = await _make_budget(db)
+
+        result = await reset_ledger_service(db, _valid_user(), budget.id)
+
+        assert result == {"receipts_deleted": 0, "conversions_deleted": 0}
+
+    async def test_funder_and_stranger_cannot_reset(self, db):
+        budget = await _make_budget(db, funding_customer_id=FUNDER_ID)
+        await _record_receipt(db, budget, amount=500.0, received_at=date(2026, 1, 1))
+
+        with pytest.raises(PermissionDenied):
+            await reset_ledger_service(db, _valid_user(FUNDER_ID), budget.id)
+        with pytest.raises(DomainError):
+            await reset_ledger_service(db, _valid_user(STRANGER_ID), budget.id)
+
+        rows = (await db.execute(select(FundingReceiptModel))).scalars().all()
+        assert len(rows) == 1
+        assert (await db.execute(select(CurrencyConversionModel))).scalars().all() == []

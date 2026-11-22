@@ -8,25 +8,33 @@ from uuid import UUID
 
 from app.core.exceptions import DomainError, PermissionDenied
 from app.crud.currency_conversion_crud import (
+    count_allocations_for_conversion,
     create_allocation,
     create_currency_conversion,
     delete_allocations_for_report_line,
+    delete_currency_conversion,
+    delete_ledger_for_budget,
     get_currency_conversion,
     list_currency_conversions,
     list_unconsumed_lots,
     list_unsatisfied_report_lines,
     sum_report_line_amounts,
+    update_currency_conversion,
 )
 from app.crud.funding_receipt_crud import (
     create_funding_receipt,
+    delete_funding_receipt,
     get_funding_receipt,
     list_funding_receipts,
+    update_funding_receipt,
 )
 from app.models.currency_ledger import CurrencyConversionModel
 from app.models.report import ReportLineModel
 from app.schemas.currency_ledger_schema import (
     CurrencyConversionCreate,
+    CurrencyConversionUpdate,
     FundingReceiptCreate,
+    FundingReceiptUpdate,
     LedgerBalance,
 )
 from app.services.report_services import _get_report_or_404, get_viewable_budget, is_owner
@@ -110,6 +118,27 @@ async def get_funding_receipt_service(db, valid_user: dict, receipt_id: UUID):
     receipt = await _get_funding_receipt_or_404(db, receipt_id)
     await get_viewable_budget(db, valid_user, receipt.budget_id)
     return receipt
+
+
+async def update_receipt_service(
+    db, valid_user: dict, receipt_id: UUID, receipt_in: FundingReceiptUpdate
+):
+    receipt = await _get_funding_receipt_or_404(db, receipt_id)
+    budget = await _require_owned_budget(db, valid_user, receipt.budget_id)
+    async with budget_ledger_lock(db, budget.id):
+        return await update_funding_receipt(
+            session=db,
+            receipt=receipt,
+            amount=receipt_in.amount,
+            received_at=receipt_in.received_at,
+        )
+
+
+async def delete_receipt_service(db, valid_user: dict, receipt_id: UUID) -> bool:
+    receipt = await _get_funding_receipt_or_404(db, receipt_id)
+    budget = await _require_owned_budget(db, valid_user, receipt.budget_id)
+    async with budget_ledger_lock(db, budget.id):
+        return await delete_funding_receipt(db, receipt)
 
 
 async def list_funding_receipts_service(db, valid_user: dict, budget_id: UUID):
@@ -201,6 +230,48 @@ async def get_currency_conversion_service(db, valid_user: dict, conversion_id: U
     conversion = await _get_currency_conversion_or_404(db, conversion_id)
     await get_viewable_budget(db, valid_user, conversion.budget_id)
     return conversion
+
+
+async def _reject_if_allocated(db, conversion_id: UUID) -> None:
+    if await count_allocations_for_conversion(db, conversion_id):
+        raise DomainError(
+            "This conversion has already funded report-line expenses and cannot be edited "
+            "or deleted. Remove or edit those report lines first, or reset the ledger.",
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+
+async def update_conversion_service(
+    db, valid_user: dict, conversion_id: UUID, conversion_in: CurrencyConversionUpdate
+):
+    conversion = await _get_currency_conversion_or_404(db, conversion_id)
+    budget = await _require_owned_budget(db, valid_user, conversion.budget_id)
+    async with budget_ledger_lock(db, budget.id):
+        await _reject_if_allocated(db, conversion.id)
+        return await update_currency_conversion(
+            session=db,
+            conversion=conversion,
+            donor_amount=conversion_in.donor_amount,
+            local_amount=conversion_in.local_amount,
+            converted_at=conversion_in.converted_at,
+        )
+
+
+async def delete_conversion_service(db, valid_user: dict, conversion_id: UUID) -> bool:
+    conversion = await _get_currency_conversion_or_404(db, conversion_id)
+    budget = await _require_owned_budget(db, valid_user, conversion.budget_id)
+    async with budget_ledger_lock(db, budget.id):
+        await _reject_if_allocated(db, conversion.id)
+        return await delete_currency_conversion(db, conversion)
+
+
+async def reset_ledger_service(db, valid_user: dict, budget_id: UUID) -> dict:
+    """Wipes the budget's whole ledger regardless of allocation state; the
+    frontend's confirm dialog is the only guard against an accidental reset."""
+    budget = await _require_owned_budget(db, valid_user, budget_id)
+    async with budget_ledger_lock(db, budget.id):
+        receipts_deleted, conversions_deleted = await delete_ledger_for_budget(db, budget.id)
+    return {"receipts_deleted": receipts_deleted, "conversions_deleted": conversions_deleted}
 
 
 async def list_currency_conversions_service(db, valid_user: dict, budget_id: UUID):
