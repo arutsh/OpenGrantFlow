@@ -19,6 +19,8 @@ export interface SiteAssistantAnswer {
   answer: string;
   answerable: boolean;
   citations: SiteAssistantCitation[];
+  // Null when the question record couldn't be written; no feedback is possible then.
+  answer_id: string | null;
 }
 
 export interface AskSiteAssistantParams {
@@ -27,6 +29,21 @@ export interface AskSiteAssistantParams {
 }
 
 export type SiteAssistantFailure = "daily_cap" | "unavailable" | "error";
+
+export type SiteAssistantRating = "up" | "down";
+
+export type SiteAssistantFeedbackReason =
+  | "incorrect"
+  | "did_not_answer"
+  | "outdated"
+  | "missing_information"
+  | "other";
+
+export interface SiteAssistantFeedbackParams {
+  answer_id: string;
+  rating: SiteAssistantRating;
+  reason?: SiteAssistantFeedbackReason;
+}
 
 export const getSiteAssistantConfig = async (): Promise<SiteAssistantConfig> => {
   const { data } = await gatewayApi.get("/ai/site-assistant/config");
@@ -38,6 +55,12 @@ export const askSiteAssistant = async (
 ): Promise<SiteAssistantAnswer> => {
   const { data } = await gatewayApi.post("/ai/site-assistant/ask", params);
   return data;
+};
+
+export const sendSiteAssistantFeedback = async (
+  params: SiteAssistantFeedbackParams,
+): Promise<void> => {
+  await gatewayApi.post("/ai/site-assistant/feedback", params);
 };
 
 // 404 = switched off since config loaded; 403 = verifier rejected us (no token is sent yet).
@@ -62,4 +85,8 @@ export function useSiteAssistantConfig({ enabled = true }: { enabled?: boolean }
 
 export function useAskSiteAssistant() {
   return useMutation({ mutationFn: askSiteAssistant, retry: false });
+}
+
+export function useSiteAssistantFeedback() {
+  return useMutation({ mutationFn: sendSiteAssistantFeedback, retry: false });
 }

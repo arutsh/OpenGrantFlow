@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     SITE_ASSISTANT_TOP_K: int = Field(default=5, ge=1)
     # Matches tests/evals/baseline.yaml unanswerable_threshold.
     SITE_ASSISTANT_MIN_SCORE: float = 0.25
+    SITE_ASSISTANT_FEEDBACK_PER_IP_DAILY_CAP: int = Field(default=50, ge=0)
     # DB-IP Lite country database, downloaded by the ai Dockerfile; missing means unknown country.
     SITE_ASSISTANT_GEOIP_PATH: str = "/app/geoip/dbip-country-lite.mmdb"
     SITE_ASSISTANT_HUMAN_VERIFIER: str = "none"

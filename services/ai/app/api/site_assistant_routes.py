@@ -1,14 +1,19 @@
 """Anonymous site assistant (specs/site-assistant). No user-auth dependency, so no tenant data."""
 
+import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
+from datetime import datetime, timezone
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, model_validator
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.db.session import get_db
+from app.models.site_assistant_question import SiteAssistantQuestion
 from app.services import geoip, site_assistant, site_assistant_records
 from app.services.human_verification import HumanVerifier, get_human_verifier
 from app.services.pii_redaction import redact
@@ -25,6 +30,7 @@ router = APIRouter(prefix="/ai/site-assistant", tags=["Site Assistant"])
 
 PER_IP_SCOPE = "site-assistant-ip"
 GLOBAL_SCOPE = "site-assistant-global"
+FEEDBACK_SCOPE = "site-assistant-feedback-ip"
 
 
 class AskRequest(BaseModel):
@@ -32,6 +38,25 @@ class AskRequest(BaseModel):
 
     question: str
     persona: Persona | None = None
+
+
+FeedbackReason = Literal["incorrect", "did_not_answer", "outdated", "missing_information", "other"]
+
+
+class FeedbackRequest(BaseModel):
+    """No free-text field: extra keys are rejected, and a reason only goes with thumbs-down."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    answer_id: uuid.UUID
+    rating: Literal["up", "down"]
+    reason: FeedbackReason | None = None
+
+    @model_validator(mode="after")
+    def _reason_only_with_down(self) -> "FeedbackRequest":
+        if self.reason is not None and self.rating != "down":
+            raise ValueError("reason is only accepted with rating 'down'")
+        return self
 
 
 class SiteAssistantConfig(BaseModel):
@@ -115,3 +140,27 @@ async def ask_route(
         redaction.text, body.persona, geoip.country_for(client_ip), result
     )
     return result.response.model_copy(update={"answer_id": answer_id})
+
+
+@router.post("/feedback", status_code=204, dependencies=[Depends(_require_enabled)])
+async def feedback_route(
+    body: FeedbackRequest, request: Request, db: AsyncSession = Depends(get_db)
+) -> Response:
+    client_ip = request.client.host if request.client else "unknown"
+    with _cap_errors_as_http():
+        await enforce_daily_cap(
+            FEEDBACK_SCOPE,
+            hash_client_ip(client_ip),
+            settings.SITE_ASSISTANT_FEEDBACK_PER_IP_DAILY_CAP,
+        )
+
+    # A later rating replaces the earlier one; an unknown or purged id matches no row.
+    result = await db.execute(
+        update(SiteAssistantQuestion)
+        .where(SiteAssistantQuestion.id == body.answer_id)
+        .values(rating=body.rating, reason=body.reason, rated_at=datetime.now(timezone.utc))
+    )
+    await db.commit()
+    if getattr(result, "rowcount", 0) == 0:
+        raise HTTPException(status_code=404)
+    return Response(status_code=204)

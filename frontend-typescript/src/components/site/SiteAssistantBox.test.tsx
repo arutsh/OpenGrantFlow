@@ -12,8 +12,11 @@ vi.mock("@/api/gatewayApi", () => ({ default: { post: vi.fn() } }));
 const postMock = vi.mocked(gatewayApi.post);
 const FIELD = "Ask a question about Open Grant Flow";
 
-function answerWith(data: SiteAssistantAnswer) {
-  postMock.mockResolvedValue({ data });
+type AnswerData = Omit<SiteAssistantAnswer, "answer_id"> & { answer_id?: string | null };
+
+// No answer_id unless a test opts in, so feedback controls only appear where expected.
+function answerWith(data: AnswerData) {
+  postMock.mockResolvedValue({ data: { answer_id: null, ...data } });
 }
 
 function sentBody(call = 0) {
@@ -195,7 +198,7 @@ describe("SiteAssistantBox", () => {
     await askQuestion();
 
     expect(await screen.findByRole("button", { name: "Asking…" })).toBeDisabled();
-    resolve({ data: { answer: "Done.", answerable: true, citations: [] } });
+    resolve({ data: { answer: "Done.", answerable: true, citations: [], answer_id: null } });
     expect(await screen.findByRole("button", { name: "Ask" })).toBeEnabled();
   });
 
@@ -326,5 +329,101 @@ describe("SiteAssistantBox", () => {
     expect(await screen.findByText(message)).toBeInTheDocument();
     expectBrowseLinks();
     expect(screen.getByRole("button", { name: "Ask something else" })).toBeInTheDocument();
+  });
+});
+
+describe("SiteAssistantBox feedback controls", () => {
+  const ANSWER_ID = "4b1c7a3e-0000-4000-8000-000000000001";
+  const answered = { answer: "Use Export.", answerable: true, citations: [], answer_id: ANSWER_ID };
+
+  function feedbackCalls() {
+    return postMock.mock.calls.filter(([url]) => url === "/ai/site-assistant/feedback");
+  }
+
+  it("shows no controls when the answer has no answer_id", async () => {
+    answerWith({ answer: "Use Export.", answerable: true, citations: [] });
+    renderBox();
+    await askQuestion();
+
+    expect(await screen.findByText("Use Export.")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Was this answer helpful?" })).toBeNull();
+  });
+
+  it("shows no controls on the fallback reply", async () => {
+    answerWith({ answer: "No.", answerable: false, citations: [], answer_id: ANSWER_ID });
+    renderBox();
+    await askQuestion();
+
+    await screen.findByRole("link", { name: "How it works" });
+    expect(screen.queryByRole("group", { name: "Was this answer helpful?" })).toBeNull();
+  });
+
+  it("sends one thumbs-down with the chosen reason and says thanks", async () => {
+    postMock.mockResolvedValueOnce({ data: answered }).mockResolvedValueOnce({ status: 204 });
+    renderBox();
+    const user = await askQuestion();
+
+    const rating = await screen.findByRole("group", { name: "Was this answer helpful?" });
+    const no = within(rating).getByRole("button", { name: /No/ });
+    expect(no).toHaveAttribute("aria-pressed", "false");
+    await user.click(no);
+    expect(no).toHaveAttribute("aria-pressed", "true");
+    expect(feedbackCalls()).toHaveLength(0);
+
+    const reasons = screen.getByRole("group", { name: "What was wrong? (optional)" });
+    expect(within(reasons).queryByRole("textbox")).toBeNull();
+    await user.click(within(reasons).getByRole("button", { name: "Outdated" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Thanks for the feedback.");
+    expect(feedbackCalls()).toEqual([
+      ["/ai/site-assistant/feedback", { answer_id: ANSWER_ID, rating: "down", reason: "outdated" }],
+    ]);
+    expect(screen.getByText("Use Export.")).toBeInTheDocument();
+  });
+
+  it("sends a thumbs-down without a reason when skipped", async () => {
+    postMock.mockResolvedValueOnce({ data: answered }).mockResolvedValueOnce({ status: 204 });
+    renderBox();
+    const user = await askQuestion();
+
+    await user.click(await screen.findByRole("button", { name: /No/ }));
+    await user.click(screen.getByRole("button", { name: "Send without a reason" }));
+
+    await screen.findByRole("status");
+    expect(feedbackCalls()).toEqual([
+      ["/ai/site-assistant/feedback", { answer_id: ANSWER_ID, rating: "down" }],
+    ]);
+  });
+
+  it("sends a thumbs-up straight away", async () => {
+    postMock.mockResolvedValueOnce({ data: answered }).mockResolvedValueOnce({ status: 204 });
+    renderBox();
+    const user = await askQuestion();
+
+    await user.click(await screen.findByRole("button", { name: /Yes/ }));
+
+    await screen.findByRole("status");
+    expect(feedbackCalls()).toEqual([
+      ["/ai/site-assistant/feedback", { answer_id: ANSWER_ID, rating: "up" }],
+    ]);
+  });
+
+  it("keeps the answer and restores the controls when the request fails", async () => {
+    postMock
+      .mockResolvedValueOnce({ data: answered })
+      .mockRejectedValueOnce(axiosHttpError(500));
+    renderBox();
+    const user = await askQuestion();
+
+    await user.click(await screen.findByRole("button", { name: /No/ }));
+    await user.click(screen.getByRole("button", { name: "Incorrect" }));
+
+    const yes = await screen.findByRole("button", { name: /Yes/ });
+    await waitFor(() => expect(yes).toBeEnabled());
+    expect(screen.getByRole("button", { name: /No/ })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Use Export.")).toBeInTheDocument();
+    expect(feedbackCalls()).toHaveLength(1);
   });
 });
