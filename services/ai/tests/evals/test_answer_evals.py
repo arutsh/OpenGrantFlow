@@ -1,9 +1,12 @@
 """Answer-eval library tests: config, metering, metrics and caps, with scripted models only."""
 
+import importlib.util
 import json
 import re
+from contextlib import asynccontextmanager
 from dataclasses import replace
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import yaml
@@ -11,6 +14,7 @@ from jinja2 import Template
 from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
+from app.core.config import settings
 from app.services import site_assistant
 from app.services.provider import ResolvedModel, build_agent, resolve_site_assistant_model
 from app.services.site_retrieval import RetrievedChunk
@@ -29,12 +33,14 @@ from tests.evals.answer_eval import (
     CostLedger,
     EstimateOverCap,
     EvalConfigError,
+    MonthlyCapReached,
     Price,
     QuestionResult,
     SpendCapReached,
     TokenUsage,
     UnpricedModel,
     baseline_tokens,
+    check_monthly,
     compute_metrics,
     dataset_fingerprint,
     estimate_cost,
@@ -43,9 +49,11 @@ from tests.evals.answer_eval import (
     load_judge_prompt,
     metered,
     metrics_by_category,
+    month_spent,
     p95,
     render_judge_message,
     run_answer_eval,
+    write_cost_file,
     write_result,
 )
 from tests.evals.retrieval_eval import load_dataset
@@ -747,11 +755,13 @@ def test_gate_fails_when_a_baselined_metric_was_not_measured(tmp_path):
 # Baseline identity (free): a runtime or prompt change must come with a re-measured baseline.
 
 
-def test_answer_baseline_matches_runtime_config():
+def test_answer_baseline_matches_runtime_config(monkeypatch):
+    # CI has no key; any value lets the default provider resolve its model name.
+    monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", settings.ANTHROPIC_API_KEY or "test-key")
     baseline = load_baseline()
     configuration = baseline["configuration"]
     runtime = resolve_site_assistant_model()
-    assert runtime is not None, "set ANTHROPIC_API_KEY (any value) so the runtime model resolves"
+    assert runtime is not None, "the default site-assistant provider did not resolve"
     assert configuration["model"] == runtime.model_name
     assert configuration["prompt_version"] == seeded_prompt().version
     assert baseline["judge"]["model"] == load_config().judge_model
@@ -808,3 +818,126 @@ async def test_comparison_runs_both_configurations_and_refuses_over_combined_cap
                 estimate_judge_tokens=TokenUsage(0, 0),
             )
     assert len(prod.calls) == 2 and len(cand.calls) == 2
+
+
+# Monthly cap (CI ledger)
+
+
+def test_monthly_check_counts_spend_plus_estimate():
+    check_monthly(0.50, 0.40, 1.00)
+    with pytest.raises(MonthlyCapReached, match=r"\$0\.8000 plus the estimate \$0\.4000"):
+        check_monthly(0.80, 0.40, 1.00)
+
+
+def test_month_spent_sums_every_downloaded_cost_file(tmp_path):
+    for run_id, cost in (("101", 0.31), ("102", 0.12)):
+        (tmp_path / run_id).mkdir()
+        write_cost_file(_run_result(), tmp_path / run_id / "eval-cost.json")
+        raw = json.loads((tmp_path / run_id / "eval-cost.json").read_text(encoding="utf-8"))
+        raw["cost_usd"] = cost
+        (tmp_path / run_id / "eval-cost.json").write_text(json.dumps(raw), encoding="utf-8")
+    assert month_spent(tmp_path) == pytest.approx(0.43)
+    assert month_spent(tmp_path / "missing") == 0.0
+
+
+@pytest.mark.parametrize("bad", [-0.5, float("nan"), float("inf")])
+def test_month_spent_rejects_negative_or_non_finite_costs(tmp_path, bad):
+    (tmp_path / "1").mkdir()
+    (tmp_path / "1" / "eval-cost.json").write_text(json.dumps({"cost_usd": 0.3}), "utf-8")
+    (tmp_path / "2").mkdir()
+    (tmp_path / "2" / "eval-cost.json").write_text(json.dumps({"cost_usd": bad}), "utf-8")
+    with pytest.raises(EvalConfigError, match="invalid cost"):
+        month_spent(tmp_path)
+
+
+@requires_postgres
+@pytest.mark.anyio
+async def test_month_already_spent_refuses_before_any_call():
+    scripted = ScriptedModel(_HONEST)
+    judge, judge_resolved = _judge()
+    async with eval_corpus_session("eval_answer_monthly") as db:
+        with pytest.raises(MonthlyCapReached):
+            await _run_subset(
+                db,
+                scripted.model,
+                _reaching_entries(2),
+                judge=judge_resolved,
+                month_spent_usd=0.99,
+                estimate_tokens=TokenUsage(10_000, 0),
+            )
+    assert scripted.calls == [] and judge.calls == []
+
+
+@requires_postgres
+@pytest.mark.anyio
+async def test_run_stops_at_the_months_remaining_budget_not_only_the_per_run_cap():
+    entries = _reaching_entries(4)
+    scripted = ScriptedModel(_HONEST)
+    config = _config()
+    async with eval_corpus_session("eval_answer_month_left") as db:
+        result = await _run_subset(
+            db,
+            scripted.model,
+            entries,
+            config=config,
+            month_spent_usd=config.monthly_cap_usd - 1e-9,
+            estimate_tokens=TokenUsage(0, 0),
+            estimate_judge_tokens=TokenUsage(0, 0),
+        )
+    assert result.complete is False
+    assert len(scripted.calls) == 1
+    assert result.not_asked == [e.id for e in entries[1:]]
+
+
+def _load_eval_script():
+    path = Path(__file__).resolve().parents[2] / "scripts" / "eval_site_assistant.py"
+    spec = importlib.util.spec_from_file_location("eval_site_assistant_cli", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.anyio
+async def test_failed_gate_run_still_records_its_cost(tmp_path):
+    cli = _load_eval_script()
+    judge_resolved = _judge()[1]
+    resolved = ResolvedModel(ScriptedModel(_HONEST).model, "test", "scripted")
+    setup = (_config(), _judge_prompt(), resolved, judge_resolved)
+
+    @asynccontextmanager
+    async def no_db(_name):
+        yield None
+
+    failing = _run_result(answer_rate=0.10)
+    cost_path = tmp_path / "eval-cost.json"
+    runner = AsyncMock(return_value=failing)
+    with (
+        patch.object(cli, "_setup", return_value=setup),
+        patch.object(cli, "eval_corpus_session", no_db),
+        patch.object(cli, "run_answer_eval", runner),
+        patch.object(cli, "load_baseline", return_value=_baseline(tmp_path)),
+    ):
+        code = await cli.run(None, gate=True, write=False, spent_usd=0.2, cost_path=cost_path)
+
+    assert code == 1
+    assert json.loads(cost_path.read_text(encoding="utf-8"))["cost_usd"] == failing.cost_usd
+    assert month_spent(tmp_path) == pytest.approx(failing.cost_usd)
+    assert runner.await_args.kwargs["month_spent_usd"] == 0.2
+
+
+# CI workflow
+
+ANSWER_EVALS_WORKFLOW = Path(__file__).resolve().parents[4] / ".github/workflows/answer-evals.yml"
+
+
+def test_answer_evals_workflow_runs_only_on_label_or_dispatch_and_keeps_gate_exit_code():
+    workflow = yaml.safe_load(ANSWER_EVALS_WORKFLOW.read_text(encoding="utf-8"))
+    triggers = workflow.get("on", workflow.get(True))
+    assert set(triggers) == {"pull_request", "workflow_dispatch"}
+    assert triggers["pull_request"]["types"] == ["labeled"]
+    steps = workflow["jobs"]["answer-evals"]["steps"]
+    gate = next(s for s in steps if "eval_site_assistant.py run --gate" in s.get("run", ""))
+    # Explicit bash runs with pipefail, so `| tee` can't hide a failing gate.
+    assert gate.get("shell") == "bash"
+    ledger = next(s for s in steps if s.get("id") == "ledger")
+    assert ledger.get("shell") == "bash" and "|| true" not in ledger["run"]

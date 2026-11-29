@@ -72,6 +72,14 @@ class EstimateOverCap(Exception):
         self.cap_usd = cap_usd
 
 
+class MonthlyCapReached(Exception):
+    def __init__(self, spent_usd: float, estimate_usd: float, cap_usd: float):
+        super().__init__(
+            f"this month's eval spend ${spent_usd:.4f} plus the estimate ${estimate_usd:.4f}"
+            f" exceeds the monthly cap ${cap_usd:.2f}"
+        )
+
+
 class BaselineRefused(Exception):
     """A baseline can only be written from a complete run."""
 
@@ -419,6 +427,11 @@ def check_estimate(estimate_usd: float, cap_usd: float) -> None:
         raise EstimateOverCap(estimate_usd, cap_usd)
 
 
+def check_monthly(spent_usd: float, estimate_usd: float, cap_usd: float) -> None:
+    if spent_usd + estimate_usd > cap_usd:
+        raise MonthlyCapReached(spent_usd, estimate_usd, cap_usd)
+
+
 # Runner
 
 
@@ -618,9 +631,11 @@ async def run_answer_eval(
     estimate_tokens: TokenUsage | None = None,
     estimate_judge_tokens: TokenUsage | None = None,
     enforce_estimate: bool = True,
+    month_spent_usd: float = 0.0,
 ) -> RunResult:
     """One pass over golden entries and probes; raises before any call if unpriced or over cap."""
-    ledger = CostLedger(config.per_run_cap_usd)
+    month_left = config.monthly_cap_usd - month_spent_usd
+    ledger = CostLedger(min(config.per_run_cap_usd, month_left))
     metered_resolved = metered(resolved, config, ledger, "generation")
     judge_agent = build_judge_agent(metered(judge, config, ledger, "judge"), judge_prompt)
     judge_template = Template(judge_prompt.user_template)
@@ -639,6 +654,7 @@ async def run_answer_eval(
     )
     if enforce_estimate:
         check_estimate(estimate, config.per_run_cap_usd)
+        check_monthly(month_spent_usd, estimate, config.monthly_cap_usd)
 
     results: list[QuestionResult] = []
     error: str | None = None
@@ -691,6 +707,32 @@ async def run_answer_eval(
 
 def write_result(result: RunResult, path: Path) -> None:
     path.write_text(json.dumps(result.to_dict(), indent=2) + "\n", encoding="utf-8")
+
+
+# Monthly ledger: CI uploads one cost file per run and sums this month's before the next.
+
+COST_FILE_NAME = "eval-cost.json"
+
+
+def write_cost_file(result: RunResult, path: Path) -> None:
+    record = {
+        "cost_usd": result.cost_usd,
+        "recorded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "complete": result.complete,
+    }
+    path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+
+
+def month_spent(directory: Path) -> float:
+    """Sum of every cost file under `directory`, as downloaded from this month's CI runs."""
+    files = directory.rglob(COST_FILE_NAME) if directory.exists() else []
+    total = 0.0
+    for f in files:
+        cost = float(json.loads(f.read_text(encoding="utf-8"))["cost_usd"])
+        if not math.isfinite(cost) or cost < 0:
+            raise EvalConfigError(f"{f} records an invalid cost {cost!r}; refusing to trust it")
+        total += cost
+    return total
 
 
 # Baseline
