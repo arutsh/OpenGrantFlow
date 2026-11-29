@@ -249,3 +249,6 @@ uploads/
 *.db
 .codex/
 frontend-typescript/tsconfig.tsbuildinfo
+
+# Site-assistant review exports hold visitor questions: keep them off the repo.
+*.site-review.jsonl
