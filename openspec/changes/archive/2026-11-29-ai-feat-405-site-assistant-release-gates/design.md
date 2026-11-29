@@ -70,7 +70,7 @@ See proposal.md for motivation; requirements are in `specs/ai-release-evaluation
 6. **Judge design.**
    - The judge prompt lives in `tests/evals/data/judge_prompt.yaml` (version, system, user template). It wraps `<question>`, `<answer>` and each cited `<site_content id=...>` as data, applying the same `<`/`>` escaping the site-assistant user template applies to the question.
    - Output type is `JudgeVerdict(grounded: bool, complete: bool, reason: str)`, built with `build_agent` at temperature 0.
-   - A validation failure or provider error is recorded as a judge error.
+   - A validation failure or provider error is recorded as a judge error. A provider error (429, 5xx, timeout) also marks the run incomplete, as it does for generation, so a run whose judge was unreachable can't become a baseline.
    - The judge model name must match `-\d{8}$` (dated) or the run refuses to start.
    - The same provider as generation is an accepted trade-off (see Risks).
 
@@ -82,6 +82,7 @@ See proposal.md for motivation; requirements are in `specs/ai-release-evaluation
 8. **Monthly ledger as workflow artifacts.**
    - Every CI run that made a call uploads `eval-cost.json` (cost and timestamp) as an artifact, under `if: always()`.
    - A pre-step lists this month's runs of the workflow (`gh run list --workflow answer-evals.yml --created ">=YYYY-MM-01"`), downloads their cost artifacts, sums them, and passes `--month-spent` to the runner, which applies the monthly cap.
+   - It fails closed: the step runs with pipefail, downloads every listed run's cost artifact without ignoring errors, and the sum rejects negative or non-finite costs. Only runs of this workflow are counted.
    - Needs `actions: read`. Artifacts are retained 90 days, longer than a month.
    - Local runs use the developer's own key and the per-run cap only.
    - *Alternatives:* a committed ledger (CI can't commit), or a repo variable (needs a PAT with variables write).

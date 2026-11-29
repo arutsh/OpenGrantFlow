@@ -1,0 +1,110 @@
+name: Answer Evals (paid)
+
+# Paid site-assistant answer evals: only when a PR gets the `answer-evals` label, or by hand.
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: answer-evals
+  cancel-in-progress: false
+
+jobs:
+  answer-evals:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'answer-evals'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: grandflow_ai
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      AI_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/grandflow_ai
+      AI_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/grandflow_ai
+      LOG_LEVEL: INFO
+      PYTHONPATH: ${{ github.workspace }}/services/ai:${{ github.workspace }}
+      AI_PROVIDER_APPROVED_ORIGINS: '[{"origin": "http://ollama:11434", "allow_private": true}]'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r services/ai/requirements.txt
+
+      - name: Sum this month's eval spend
+        id: ledger
+        working-directory: ./services/ai
+        # Explicit bash adds pipefail: any listing or download error fails closed.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          month_start="$(date -u +%Y-%m-01)"
+          mkdir -p ledger
+          gh run list --repo "$GITHUB_REPOSITORY" --workflow answer-evals.yml \
+            --created ">=${month_start}" --limit 1000 --json databaseId \
+            --jq '.[].databaseId' > ledger-runs.txt
+          while read -r id; do
+            count="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/artifacts?name=eval-cost" \
+              --jq '.total_count')"
+            if [ "$count" -gt 0 ]; then
+              gh run download "$id" --repo "$GITHUB_REPOSITORY" --name eval-cost --dir "ledger/$id"
+            fi
+          done < ledger-runs.txt
+          spent="$(python scripts/eval_site_assistant.py month-spent ledger)"
+          echo "Spent on answer evals since ${month_start}: \$${spent}"
+          echo "spent=${spent}" >> "$GITHUB_OUTPUT"
+
+      - name: Run answer evals against the baseline
+        working-directory: ./services/ai
+        shell: bash
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MONTH_SPENT: ${{ steps.ledger.outputs.spent }}
+        run: |
+          python scripts/eval_site_assistant.py run --gate \
+            --result answer-result.json \
+            --month-spent "$MONTH_SPENT" \
+            --cost-file eval-cost.json | tee report.txt
+
+      - name: Write job summary
+        if: always()
+        working-directory: ./services/ai
+        run: |
+          {
+            echo "## Site-assistant answer evals"
+            echo
+            echo '```'
+            cat report.txt 2>/dev/null || echo "No report: the run did not start."
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload eval cost
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-cost
+          path: services/ai/eval-cost.json
+          if-no-files-found: ignore
+          retention-days: 90
