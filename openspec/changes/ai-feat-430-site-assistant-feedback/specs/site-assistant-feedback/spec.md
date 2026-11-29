@@ -22,7 +22,7 @@ Before retrieval, the model call and storage, the system SHALL replace the follo
 - **THEN** the number is not redacted
 
 ### Requirement: Every question is recorded
-Every `ask` request that passes validation, the per-IP cap, human verification and model resolution SHALL write one question record holding:
+Every `ask` request that returns an answer (HTTP 200) SHALL write one question record holding:
 - the redacted question
 - the persona
 - the visitor's country code
@@ -39,7 +39,7 @@ The record SHALL NOT hold the IP address, any hash of it, a user or session iden
 
 #### Scenario: Rejected requests are not recorded
 - **WHEN** a request returns 422, 429, 403 or 503
-- **THEN** no question record is written
+- **THEN** no question record is written, including for a 429 from the global cap and a 503 raised after retrieval
 
 ### Requirement: Recording never blocks an answer
 If writing the question record fails, the system SHALL still return the answer, without an answer ID, and SHALL log the failure without the question or answer text.
