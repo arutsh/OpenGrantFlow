@@ -1,7 +1,7 @@
 """Grounded site-assistant pipeline: retrieve → generate → resolve citations, failing closed."""
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -154,12 +154,15 @@ async def ask(
     persona: Persona | None,
     resolved: ResolvedModel,
     before_model_call: Callable[[], Awaitable[None]] | None = None,
+    redaction_counts: Mapping[str, int] | None = None,
 ) -> AskResponse:
     """Answer one question; raises SiteAssistantUnavailable when the pipeline itself fails.
     `before_model_call` runs only when the model will be called (the global cap hook)."""
     tracer = RedactingTracer(trace.get_tracer(__name__, tracer_provider=_tracer_provider()))
     with tracer.start_as_current_span("site_assistant.ask") as span:
         span.set_attribute("site_assistant.question_length", len(question))
+        for kind, count in (redaction_counts or {}).items():
+            span.set_attribute(f"site_assistant.redacted.{kind}", int(count))
         span.set_attribute("gen_ai.system", resolved.provider_name)
         span.set_attribute("gen_ai.request.model", resolved.model_name)
 

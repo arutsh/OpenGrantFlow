@@ -11,6 +11,7 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.services import site_assistant
 from app.services.human_verification import HumanVerifier, get_human_verifier
+from app.services.pii_redaction import redact
 from app.services.provider import resolve_site_assistant_model
 from app.services.rate_limiter import (
     CapStoreUnavailable,
@@ -77,6 +78,8 @@ async def ask_route(
     question = body.question.strip()
     if not question or len(question) > settings.SITE_ASSISTANT_MAX_QUESTION_CHARS:
         raise HTTPException(status_code=422, detail={"code": "invalid_question_length"})
+    # Redact once, after the length check: retrieval, the model and any record see only this.
+    redaction = redact(question)
 
     # Uvicorn's proxy-headers resolve client.host from the X-Forwarded-For the gateway overwrites.
     client_ip = request.client.host if request.client else "unknown"
@@ -98,7 +101,12 @@ async def ask_route(
     try:
         with _cap_errors_as_http():
             return await site_assistant.ask(
-                db, question, body.persona, resolved, before_model_call=_enforce_global_cap
+                db,
+                redaction.text,
+                body.persona,
+                resolved,
+                before_model_call=_enforce_global_cap,
+                redaction_counts=redaction.counts,
             )
     except site_assistant.SiteAssistantUnavailable:
         raise HTTPException(status_code=503, detail={"code": "assistant_unavailable"}) from None
