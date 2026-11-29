@@ -1,5 +1,6 @@
 """Route tests for /api/v1/ai/site-assistant, one or more per specs/site-assistant scenario."""
 
+import uuid
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -9,19 +10,24 @@ import pytest
 import redis
 import respx
 from fastapi.testclient import TestClient
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from app.api import site_assistant_routes
 from app.core.config import settings
-from app.services import rate_limiter, site_assistant
+from app.services import rate_limiter, site_assistant, site_assistant_records
+from app.services.pii_redaction import redact
 from app.services.provider import ResolvedModel
 from app.services.site_retrieval import RetrievedChunk
 from main import app
 from tests.evals.site_assistant_eval import seeded_prompt as _seeded_prompt
 
 ASK = "/api/v1/ai/site-assistant/ask"
+RECORD_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
 CONFIG = "/api/v1/ai/site-assistant/config"
 
 
@@ -72,6 +78,8 @@ def assistant(monkeypatch):
     }
     retrieve = AsyncMock(side_effect=lambda *a, **k: state["chunks"])
     state["retrieve"] = retrieve
+    # Record writes are covered against Postgres in test_site_assistant_records.py.
+    state["record"] = AsyncMock(return_value=RECORD_ID)
     state["redis"] = fakeredis.FakeAsyncRedis(decode_responses=True)
 
     async def _no_db():
@@ -80,6 +88,7 @@ def assistant(monkeypatch):
     app.dependency_overrides[site_assistant_routes.get_db] = _no_db
     with (
         patch.object(site_assistant, "retrieve", retrieve),
+        patch.object(site_assistant_records, "record_question", state["record"]),
         patch.object(rate_limiter, "get_redis_client", side_effect=lambda: state["redis"]),
         patch.object(site_assistant, "load_prompt", AsyncMock(return_value=_seeded_prompt())),
         patch.object(
@@ -129,6 +138,7 @@ def test_answer_returned_as_one_json_body(assistant):
         "citations": [
             {"content_id": "export", "url": "/how-it-works#export", "title": "How it works: Export"}
         ],
+        "answer_id": str(RECORD_ID),
     }
     assert "Reader type: funder" in assistant["model"].prompt_text
 
@@ -156,6 +166,46 @@ def test_bad_question_length_returns_422_before_retrieval(assistant, question):
 
 def test_question_at_limit_accepted(assistant):
     assert assistant["client"].post(ASK, json={"question": "x" * 500}).status_code == 200
+
+
+# Personal details are removed from questions (specs/site-assistant-feedback)
+
+
+def test_email_is_redacted_before_retrieval_and_model(assistant):
+    resp = _ask(assistant, question="Can jane.doe@example.org get a demo?")
+    assert resp.status_code == 200
+    prompt = assistant["model"].prompt_text
+    assert "<question>Can [email] get a demo?</question>" in prompt
+    assert "jane.doe@example.org" not in prompt
+    assert assistant["retrieve"].call_args.args[1] == "Can [email] get a demo?"
+
+
+def test_length_limit_checked_before_redaction(assistant):
+    question = "Reach me at " + "a" * 477 + "@example.org"
+    assert len(question) == 501
+    assert len(redact(question).text) < 500
+    resp = assistant["client"].post(ASK, json={"question": question})
+    assert resp.status_code == 422
+    assert assistant["retrieve"].await_count == 0
+    assert assistant["model"].calls == []
+
+
+def test_redaction_counts_on_span_without_text(assistant, monkeypatch):
+    monkeypatch.setenv("OTEL_SDK_DISABLED", "false")
+    memory = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(memory))
+    with patch.object(site_assistant, "_tracer_provider", return_value=provider):
+        _ask(assistant, question="zebra-marker mail a@b.co or call +44 20 7946 0958")
+    spans = memory.get_finished_spans()
+    root = next(s for s in spans if s.name == "site_assistant.ask")
+    attrs = dict(root.attributes)
+    assert attrs["site_assistant.redacted.email"] == 1
+    assert attrs["site_assistant.redacted.phone"] == 1
+    assert attrs["site_assistant.redacted.card"] == 0
+    dumped = repr([(s.name, dict(s.attributes), [e.attributes for e in s.events]) for s in spans])
+    for text in ("zebra-marker", "a@b.co", "7946", "[email]"):
+        assert text not in dumped
 
 
 # Answers are grounded in retrieved site content only
@@ -207,7 +257,12 @@ def test_unsupported_claim_returns_fixed_unanswerable_answer(assistant):
 def test_unverified_link_in_answer_fails_closed(assistant, answer):
     assistant["model"].args = {"answer": answer, "cited_chunk_ids": ["export"], "answerable": True}
     body = _ask(assistant).json()
-    assert body == {"answer": site_assistant.FALLBACK_ANSWER, "answerable": False, "citations": []}
+    assert body == {
+        "answer": site_assistant.FALLBACK_ANSWER,
+        "answerable": False,
+        "citations": [],
+        "answer_id": str(RECORD_ID),
+    }
 
 
 @pytest.mark.parametrize(
@@ -285,7 +340,12 @@ def test_citation_urls_are_stored_site_paths(assistant):
 def test_malformed_output_fails_closed(assistant):
     assistant["model"].args = {"text": "not the schema"}
     body = _ask(assistant).json()
-    assert body == {"answer": site_assistant.FALLBACK_ANSWER, "answerable": False, "citations": []}
+    assert body == {
+        "answer": site_assistant.FALLBACK_ANSWER,
+        "answerable": False,
+        "citations": [],
+        "answer_id": str(RECORD_ID),
+    }
 
 
 def test_provider_error_fails_closed(assistant):

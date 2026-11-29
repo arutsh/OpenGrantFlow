@@ -1,5 +1,5 @@
 ---
-status: draft
+status: published
 version: 2026-10-1
 ---
 

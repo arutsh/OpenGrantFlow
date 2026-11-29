@@ -8,6 +8,9 @@ from typing import get_args
 
 import yaml
 
+from app.core.config import settings
+from app.services.guide_doc_ingestion import load_guide_chunks
+from app.services.site_content_ingestion import load_site_chunks
 from app.services.site_retrieval import Persona, RetrievedChunk
 
 EVALS_DIR = Path(__file__).resolve().parent
@@ -17,6 +20,9 @@ BASELINE_PATH = EVALS_DIR / "baseline.yaml"
 PERSONAS = set(get_args(Persona))
 RANKED_METRICS = ("recall_at_1", "recall_at_3", "recall_at_5", "mrr")
 UNANSWERABLE_METRIC = "unanswerable_accuracy"
+SOURCES = ("authored", "production")
+# A promoted entry must not carry anything that ties it back to the visitor's question record.
+PROVENANCE_FIELDS = ("record_id", "answer_id", "country", "created_at")
 
 
 @dataclass(frozen=True)
@@ -27,6 +33,7 @@ class GoldenEntry:
     persona: str | None
     category: str
     answerable: bool
+    source: str = "authored"
 
 
 @dataclass
@@ -38,6 +45,7 @@ class EvalReport:
     unanswerable_false_positives: list[str] = field(default_factory=list)
     misses_at_5: list[str] = field(default_factory=list)
     top_scores: dict[str, tuple[bool, float]] = field(default_factory=dict)
+    sources: dict[str, dict[str, float]] = field(default_factory=dict)
 
 
 def estimate_tokens(text: str) -> int:
@@ -45,10 +53,22 @@ def estimate_tokens(text: str) -> int:
     return math.ceil(len(text) / 4)
 
 
-def load_dataset(path: Path = DATASET_PATH) -> list[GoldenEntry]:
+def corpus_content_ids() -> set[str]:
+    """Every content_id the site index would hold, built from files without a database."""
+    site = load_site_chunks(Path(settings.SITE_CONTENT_DIR))
+    guides = load_guide_chunks(Path(settings.GUIDE_DOCS_DIR), Path(settings.PRODUCT_DOC_PATH))
+    return {chunk.content_id for chunk in site + guides}
+
+
+def load_dataset(path: Path = DATASET_PATH, known_ids: set[str] | None = None) -> list[GoldenEntry]:
+    """Load and validate the dataset; expected IDs are checked against the corpus by default."""
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for item in raw["entries"]:
+        leaked = [f for f in PROVENANCE_FIELDS if f in item]
+        if leaked:
+            raise ValueError(f"{item.get('id')!r}: dataset entries must not carry {leaked}")
     entries = [GoldenEntry(**item) for item in raw["entries"]]
-    validate_dataset(entries)
+    validate_dataset(entries, corpus_content_ids() if known_ids is None else known_ids)
     return entries
 
 
@@ -63,6 +83,8 @@ def validate_dataset(entries: list[GoldenEntry], known_ids: set[str] | None = No
             raise ValueError(f"{entry.id}: empty question")
         if entry.persona is not None and entry.persona not in PERSONAS:
             raise ValueError(f"{entry.id}: unknown persona {entry.persona!r}")
+        if entry.source not in SOURCES:
+            raise ValueError(f"{entry.id}: unknown source {entry.source!r}")
         if entry.answerable and not entry.expected_content_ids:
             raise ValueError(f"{entry.id}: answerable entry needs expected_content_ids")
         if not entry.answerable and entry.expected_content_ids:
@@ -98,6 +120,7 @@ def compute_report(
 ) -> EvalReport:
     """Score each entry's ranked `results`; Recall/MRR over answerable entries only."""
     ranks_by_category: dict[str, list[int | None]] = defaultdict(list)
+    ranks_by_source: dict[str, list[int | None]] = defaultdict(list)
     all_ranks: list[int | None] = []
     misses: list[str] = []
     flags: list[bool] = []
@@ -110,6 +133,7 @@ def compute_report(
         if entry.answerable:
             rank = _first_relevant_rank(entry, entry_results)
             ranks_by_category[entry.category].append(rank)
+            ranks_by_source[entry.source].append(rank)
             all_ranks.append(rank)
             if rank is None:
                 misses.append(entry.id)
@@ -132,6 +156,7 @@ def compute_report(
         unanswerable_false_positives=false_positives,
         misses_at_5=misses,
         top_scores=top_scores,
+        sources={s: _ranked_metrics(ranks) for s, ranks in sorted(ranks_by_source.items())},
     )
 
 
@@ -141,6 +166,10 @@ def format_report(report: EvalReport) -> str:
     rows = [*report.categories.items(), ("OVERALL", report.overall)]
     for name, metrics in rows:
         lines.append(f"{name:<18}" + "".join(f"{metrics[m]:>13.3f}" for m in RANKED_METRICS))
+    if "production" in report.sources:
+        lines.append("\nby source")
+        for name, metrics in report.sources.items():
+            lines.append(f"{name:<18}" + "".join(f"{metrics[m]:>13.3f}" for m in RANKED_METRICS))
     if UNANSWERABLE_METRIC in report.overall:
         lines.append(f"\nunanswerable accuracy: {report.overall[UNANSWERABLE_METRIC]:.3f}")
     lines.append(f"unanswerable false positives: {report.unanswerable_false_positives or 'none'}")

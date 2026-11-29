@@ -3,4 +3,4 @@ created: 2026-09-29
 author: Norair Arutshyan
 priority: low
 depends_on:
-  - ai-feat-405-site-assistant-release-gates
+  - 2026-11-29-ai-feat-405-site-assistant-release-gates

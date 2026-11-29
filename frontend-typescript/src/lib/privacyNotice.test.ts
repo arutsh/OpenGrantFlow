@@ -45,9 +45,11 @@ describe("buildPrivacyNotice", () => {
     ).toThrow(/\/privacy-banner\.md: body must not be empty/);
   });
 
-  it("loads the shipped notice as a draft linking to the privacy policy", () => {
-    expect(privacyNotice.status).toBe("draft");
+  it("loads the shipped notice as published, linking to the privacy policy", () => {
+    expect(privacyNotice.status).toBe("published");
     expect(privacyNotice.version).toBe("2026-10-1");
     expect(privacyNotice.body).toContain("(/legal#privacy)");
+    expect(privacyNotice.body).toContain("up to 90 days");
+    expect(privacyNotice.body).toContain("personal details removed");
   });
 });

@@ -41,7 +41,7 @@ describe("LegalPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("describes retention qualitatively, without a fixed number of days", () => {
+  it("describes retention qualitatively, citing only the enforced assistant period", () => {
     renderPage();
 
     expect(
@@ -49,7 +49,37 @@ describe("LegalPage", () => {
         /retain your information only for as long as needed to provide the service/,
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/\d+ days/)).not.toBeInTheDocument();
+    const dayCounts = (document.body.textContent ?? "").match(/\d+ days/g) ?? [];
+    expect(dayCounts).toEqual(["90 days"]);
+  });
+
+  it("states assistant question retention and the adapted test-case exception", () => {
+    renderPage();
+
+    const retention = screen.getByText(/deleted automatically after 90 days/);
+    expect(retention.textContent).toContain("questions and their ratings");
+    expect(retention.textContent).toMatch(/test case adapted from a question/);
+    expect(retention.textContent).toContain("no link to when or where the question was asked");
+  });
+
+  it("lists the stored assistant fields, including country but not the IP", () => {
+    renderPage();
+
+    const collected = screen.getByText(/we keep a record of each question/);
+    for (const field of ["personal details", "reader type", "your country", "the answer", "rating"]) {
+      expect(collected.textContent).toContain(field);
+    }
+    expect(collected.textContent).toContain("the IP address itself is not stored");
+    expect(collected.textContent).toContain("not linked to an account");
+  });
+
+  it("states the assistant evaluation purpose, test-case use and legal basis", () => {
+    renderPage();
+
+    const use = screen.getByText(/evaluate and improve the assistant's answers/);
+    expect(use.textContent).toContain("maintainer reviews them");
+    expect(use.textContent).toContain("anonymised test case");
+    expect(use.textContent).toContain("legitimate interest");
   });
 
   it("lists the current subprocessors, noting the Anthropic US transfer", () => {
@@ -68,7 +98,18 @@ describe("LegalPage", () => {
     const disclosure = screen.getByText(/questions you type into it are sent to Anthropic/);
     expect(disclosure.textContent).toContain("our own platform account");
     expect(disclosure.textContent).toContain("outside the EU/EEA to the US");
-    expect(disclosure.textContent).toContain("We do not store these questions");
+    expect(disclosure.textContent).toMatch(/remove personal details such as email addresses, phone numbers/);
+    expect(disclosure.textContent).toContain("best effort");
+    expect(screen.getByRole("link", { name: "IP to Country Lite by DB-IP" })).toHaveAttribute(
+      "href",
+      "https://db-ip.com",
+    );
+  });
+
+  it("never says assistant questions are not stored", () => {
+    renderPage();
+
+    expect(document.body.textContent).not.toMatch(/do not store these questions/i);
   });
 
   it("provides a named contact address alongside the contact form", () => {
