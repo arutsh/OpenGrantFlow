@@ -58,7 +58,7 @@ missing category or any other validation error leaves the file unchanged.
 AI_TEST_POSTGRES_URL=postgresql://postgres:postgres@localhost:5432/grandflow_ai pytest tests/evals
 ```
 
-The retrieval report shows a separate `by source` block once there's a production entry.
+The retrieval report shows a separate `by source` block once there's an answerable production entry.
 Promoting changes the dataset fingerprint, so once `answer_baseline.yaml` exists (from the
 release-gates change), a batch of promotions needs one fresh answer baseline. Promote in
 batches to keep that to about one paid run per batch.

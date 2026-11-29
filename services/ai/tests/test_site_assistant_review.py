@@ -85,8 +85,24 @@ async def test_export_rating_and_outcome_select_either():
 @pytest.mark.anyio
 async def test_export_holds_only_stored_fields():
     (row,) = await _export([_record(1, rating="down")], days=30)
-    assert set(row) == {c.name for c in SiteAssistantQuestion.__table__.columns}
-    assert set(row) == set(review.EXPORT_FIELDS)
+    # Pinned on purpose: a new model column must be a deliberate choice to export.
+    assert set(row) == {
+        "id",
+        "created_at",
+        "question",
+        "persona",
+        "country",
+        "retrieved",
+        "outcome",
+        "answer",
+        "cited_ids",
+        "provider",
+        "model",
+        "prompt_version",
+        "rating",
+        "reason",
+        "rated_at",
+    }
 
 
 # Promotion
@@ -189,6 +205,53 @@ def test_unknown_content_id_leaves_dataset_byte_identical(tmp_path):
     assert not ok
     assert dataset.read_bytes() == original
     assert any("no.such-chunk" in line for line in said)
+
+
+def test_blank_category_leaves_dataset_byte_identical(tmp_path):
+    export, record_id = _export_file(tmp_path)
+    dataset = _dataset_copy(tmp_path)
+    original = dataset.read_bytes()
+    said: list[str] = []
+    ok = review.promote(
+        export,
+        record_id,
+        dataset_path=dataset,
+        known_ids=KNOWN | _ids(dataset),
+        ask=_scripted("", "n", "  ", ""),
+        say=said.append,
+    )
+    assert not ok
+    assert dataset.read_bytes() == original
+    assert any("category is required" in line for line in said)
+
+
+def test_failed_reload_after_write_restores_the_dataset(tmp_path, monkeypatch):
+    import tests.evals.retrieval_eval as retrieval_eval
+
+    export, record_id = _export_file(tmp_path)
+    dataset = _dataset_copy(tmp_path)
+    original = dataset.read_bytes()
+    real_load = retrieval_eval.load_dataset
+    calls = []
+
+    def load_then_fail(*args, **kwargs):
+        calls.append(True)
+        if len(calls) > 1:
+            raise RuntimeError("reload broke")
+        return real_load(*args, **kwargs)
+
+    monkeypatch.setattr(retrieval_eval, "load_dataset", load_then_fail)
+    with pytest.raises(RuntimeError, match="reload broke"):
+        review.promote(
+            export,
+            record_id,
+            dataset_path=dataset,
+            known_ids=KNOWN | _ids(dataset),
+            ask=_scripted("", "n", "unanswerable", ""),
+            say=lambda _: None,
+        )
+    assert len(calls) == 2
+    assert dataset.read_bytes() == original
 
 
 def test_existing_comments_survive_promotion(tmp_path):
