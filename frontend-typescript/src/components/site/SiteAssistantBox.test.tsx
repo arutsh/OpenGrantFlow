@@ -68,6 +68,16 @@ describe("SiteAssistantBox", () => {
     );
   });
 
+  it("states the 90-day retention and removal of personal details", () => {
+    renderBox();
+
+    const notice = screen.getByText(/sent to an AI provider/);
+    expect(notice.textContent).toContain("up to 90 days");
+    expect(notice.textContent).toContain("personal details removed");
+    expect(notice.textContent).toContain("not linked to an account");
+    expect(notice.textContent).not.toMatch(/not stored/);
+  });
+
   it("titles the box as an h2, so the answer h3 doesn't skip a level", () => {
     renderBox();
 

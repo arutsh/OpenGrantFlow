@@ -284,7 +284,9 @@ export function SiteAssistantBox({ maxQuestionChars }: { maxQuestionChars: numbe
 
         <p className="text-xs text-slate-500">
           Questions are sent to an AI provider to generate an answer from this website&apos;s
-          content, and are not stored by us. Please don&apos;t include personal details. See our{" "}
+          content. We keep them for up to 90 days to improve answers, with personal details
+          removed and not linked to an account. Please don&apos;t include personal details. See
+          our{" "}
           <Link to="/legal#privacy-processors" className="underline hover:opacity-70">
             privacy policy
           </Link>
