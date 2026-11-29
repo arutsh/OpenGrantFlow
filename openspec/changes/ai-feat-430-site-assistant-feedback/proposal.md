@@ -10,7 +10,7 @@ After launch, the assistant will fail in ways the golden dataset didn't predict,
 - **Feedback capture:** thumbs up/down on each answer, with optional reasons (incorrect, didn't answer, outdated, missing information, other) and no free text, attached to the record by `answer_id`.
 - **90-day retention:** records and feedback are purged automatically by a Celery beat task alongside `cleanup-ai-sessions-daily`, registered in the worker's `include=[]`.
 - **Review → dataset CLI:** a superuser CLI lists negative feedback and short-circuited questions, and promotes a record into the golden dataset as a new eval case with its expected sources. Promotion needs the operator to confirm or rewrite the question, and the entry keeps no record ID, country or timestamp.
-- **Privacy wording:** the policy's collected-information, use, retention and processors sections state what is stored, why and how. The "not stored" wording in the legal page and box notice is replaced, and the public-site-refresh banner is published in the same release.
+- **Privacy wording:** the policy's collected-information, use, retention and processors sections state what is stored, why and how. The "not stored" wording in the legal page, the box notice and `docs/security/subprocessors.md` is replaced, and the public-site-refresh banner is published in the same release.
 
 ## Capabilities
 
@@ -25,10 +25,11 @@ After launch, the assistant will fail in ways the golden dataset didn't predict,
 
 ## Impact
 
-- **Depends on:** `ai-feat-site-assistant-release-gates` (promoted cases need a working gate to become regression tests).
-- **Coordinated with:** `frontend-feat-public-site-refresh`, whose draft banner this change's release publishes; whichever lands second rebases the answer footer.
+- **Depends on:** `ai-feat-405-site-assistant-release-gates`; only group 5 here needs it, after its group 4 (#409) is merged.
+- **Follows:** `frontend-feat-394-public-site-refresh` (archived), whose draft banner and `AnswerBlock` footer this change uses.
 - **Related:** `gdpr-iso27001-priority-2` (may later absorb the purge task).
 - **ai service:** record model and migration, feedback endpoint, redactor, GeoIP lookup, review CLI.
 - **worker:** the purge beat task.
-- **frontend:** feedback controls, notice text, privacy sections under `content/site/legal/`.
+- **frontend:** feedback controls, notice text, privacy sections under `frontend-typescript/src/content/site/legal/`.
+- **docs:** the site-assistant row in `docs/security/subprocessors.md`.
 - **Dependencies:** `maxminddb` and the free DB-IP Lite country database (CC BY 4.0).
