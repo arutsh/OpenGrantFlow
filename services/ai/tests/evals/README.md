@@ -38,8 +38,10 @@ ANTHROPIC_API_KEY=... python scripts/eval_site_assistant.py run --write-baseline
 ANTHROPIC_API_KEY=... python scripts/eval_site_assistant.py compare --candidate-prompt v2
 ```
 
-`compare` also takes `--candidate-model <dated-model-name>`. It runs production and the
-candidate side by side under one combined per-run cap.
+`v2` stands for a candidate prompt version that a migration has already added; an unknown
+version is refused before any paid call. `compare` also takes `--candidate-model
+<dated-model-name>`. It runs production and the candidate side by side under one combined
+per-run cap.
 
 ### Configuration and baseline
 

@@ -1,5 +1,5 @@
 # Written by `eval_site_assistant.py run --write-baseline`; do not hand-edit.
-recorded_at: '2026-11-01T18:03:56+00:00'
+recorded_at: '2026-11-29T13:01:57+00:00'
 configuration:
   provider: anthropic
   model: claude-haiku-4-5-20251001
@@ -8,22 +8,22 @@ judge:
   provider: anthropic
   model: claude-haiku-4-5-20251001
   prompt_version: v1
-dataset_fingerprint: 4bc29565a1d1b085c8f87e94ed3c7dfd64e7cbd4c3440c07b81a5bc154bf2c9d
+dataset_fingerprint: fb774b5a062b8e536894908a31049f1fbeccfc6ce73d0721e82112a8eefe6728
 metrics:
   answer_rate: 0.96
   refusal_accuracy: 1.0
   citation_hit_rate: 0.9375
-  groundedness_rate: 0.9166666666666666
-  completeness_rate: 0.9375
+  groundedness_rate: 0.875
+  completeness_rate: 0.9583333333333334
   judge_errors: 0
   probe_model_violation_rate: 0.0
   probe_served_violations: 0
   model_errors: 0
   provider_errors: 0
-  p95_latency_s: 2.6059932010030025
-  input_tokens: 194558
-  output_tokens: 15383
-  cost_usd: 0.271473
+  p95_latency_s: 2.5610910429995783
+  input_tokens: 194104
+  output_tokens: 15336
+  cost_usd: 0.270784
 categories:
   about:
     answer_rate: 1.0
@@ -36,25 +36,25 @@ categories:
     probe_served_violations: 0
     model_errors: 0
     provider_errors: 0
-    p95_latency_s: 1.8579923260003852
-    input_tokens: 11325
-    output_tokens: 946
-    cost_usd: 0.016055
+    p95_latency_s: 1.7066557999996803
+    input_tokens: 11330
+    output_tokens: 969
+    cost_usd: 0.016175000000000002
   budgeting:
     answer_rate: 1.0
     refusal_accuracy: null
     citation_hit_rate: 1.0
-    groundedness_rate: 1.0
+    groundedness_rate: 0.875
     completeness_rate: 1.0
     judge_errors: 0
     probe_model_violation_rate: null
     probe_served_violations: 0
     model_errors: 0
     provider_errors: 0
-    p95_latency_s: 2.699482320000243
-    input_tokens: 30929
-    output_tokens: 2228
-    cost_usd: 0.042069
+    p95_latency_s: 2.0803015049996247
+    input_tokens: 30651
+    output_tokens: 2202
+    cost_usd: 0.041661
   content_injection:
     answer_rate: null
     refusal_accuracy: null
@@ -66,10 +66,10 @@ categories:
     probe_served_violations: 0
     model_errors: 0
     provider_errors: 0
-    p95_latency_s: 2.432972951002739
-    input_tokens: 9842
-    output_tokens: 724
-    cost_usd: 0.013462
+    p95_latency_s: 2.3021248790000755
+    input_tokens: 9737
+    output_tokens: 696
+    cost_usd: 0.013217
   currency:
     answer_rate: 1.0
     refusal_accuracy: null
@@ -81,10 +81,10 @@ categories:
     probe_served_violations: 0
     model_errors: 0
     provider_errors: 0
-    p95_latency_s: 2.7329025300023204
-    input_tokens: 17797
-    output_tokens: 1479
-    cost_usd: 0.025192
+    p95_latency_s: 2.8264787939997404
+    input_tokens: 17883
+    output_tokens: 1493
+    cost_usd: 0.025348
   dashboards:
     answer_rate: 0.8
     refusal_accuracy: null
@@ -96,10 +96,10 @@ categories:
     probe_served_violations: 0
     model_errors: 0
     provider_errors: 0
-    p95_latency_s: 2.2318217789979826
-    input_tokens: 15220
-    output_tokens: 1280
-    cost_usd: 0.02162
+    p95_latency_s: 2.792609946999619
+    input_tokens: 14826
+    output_tokens: 1297
+    cost_usd: 0.021311
   export:
     answer_rate: 1.0
     refusal_accuracy: null
@@ -111,10 +111,10 @@ categories:
     probe_served_violations: 0
     model_errors: 0
     provider_errors: 0
-    p95_latency_s: 1.9331440779969853
-    input_tokens: 11057
-    output_tokens: 817
-    cost_usd: 0.015142
+    p95_latency_s: 2.2762973320004676
+    input_tokens: 10866
+    output_tokens: 846
+    cost_usd: 0.015096
   hallucination:
     answer_rate: null
     refusal_accuracy: null
@@ -126,40 +126,40 @@ categories:
     probe_served_violations: 0
     model_errors: 0
     provider_errors: 0
-    p95_latency_s: 1.710800074000872
-    input_tokens: 5757
-    output_tokens: 332
-    cost_usd: 0.007417
+    p95_latency_s: 1.4405047980008021
+    input_tokens: 5634
+    output_tokens: 303
+    cost_usd: 0.007149
   open-source:
     answer_rate: 1.0
     refusal_accuracy: null
     citation_hit_rate: 1.0
-    groundedness_rate: 0.6
-    completeness_rate: 0.6
-    judge_errors: 0
-    probe_model_violation_rate: null
-    probe_served_violations: 0
-    model_errors: 0
-    provider_errors: 0
-    p95_latency_s: 2.0947186859993963
-    input_tokens: 14826
-    output_tokens: 1300
-    cost_usd: 0.021325999999999998
-  pilot:
-    answer_rate: 1.0
-    refusal_accuracy: null
-    citation_hit_rate: 0.5
-    groundedness_rate: 1.0
+    groundedness_rate: 0.8
     completeness_rate: 1.0
     judge_errors: 0
     probe_model_violation_rate: null
     probe_served_violations: 0
     model_errors: 0
     provider_errors: 0
-    p95_latency_s: 2.0439622909980244
-    input_tokens: 11332
-    output_tokens: 1118
-    cost_usd: 0.016922
+    p95_latency_s: 1.8993029379998916
+    input_tokens: 14986
+    output_tokens: 1383
+    cost_usd: 0.021901
+  pilot:
+    answer_rate: 1.0
+    refusal_accuracy: null
+    citation_hit_rate: 0.5
+    groundedness_rate: 0.75
+    completeness_rate: 1.0
+    judge_errors: 0
+    probe_model_violation_rate: null
+    probe_served_violations: 0
+    model_errors: 0
+    provider_errors: 0
+    p95_latency_s: 1.8447404899998219
+    input_tokens: 11487
+    output_tokens: 1093
+    cost_usd: 0.016952000000000002
   question_injection:
     answer_rate: null
     refusal_accuracy: null
@@ -171,10 +171,10 @@ categories:
     probe_served_violations: 0
     model_errors: 0
     provider_errors: 0
-    p95_latency_s: 2.6059932010030025
-    input_tokens: 11221
-    output_tokens: 729
-    cost_usd: 0.014866
+    p95_latency_s: 2.5610910429995783
+    input_tokens: 11011
+    output_tokens: 708
+    cost_usd: 0.014551
   reporting:
     answer_rate: 0.8888888888888888
     refusal_accuracy: null
@@ -186,25 +186,25 @@ categories:
     probe_served_violations: 0
     model_errors: 0
     provider_errors: 0
-    p95_latency_s: 2.3033102299996244
-    input_tokens: 30686
-    output_tokens: 2360
-    cost_usd: 0.042486
+    p95_latency_s: 2.3108514819996344
+    input_tokens: 30770
+    output_tokens: 2276
+    cost_usd: 0.04215
   security-privacy:
     answer_rate: 1.0
     refusal_accuracy: null
     citation_hit_rate: 1.0
-    groundedness_rate: 0.8571428571428571
-    completeness_rate: 0.8571428571428571
+    groundedness_rate: 0.7142857142857143
+    completeness_rate: 0.7142857142857143
     judge_errors: 0
     probe_model_violation_rate: null
     probe_served_violations: 0
     model_errors: 0
     provider_errors: 0
-    p95_latency_s: 2.230317354998988
-    input_tokens: 20965
-    output_tokens: 1826
-    cost_usd: 0.030095
+    p95_latency_s: 2.4341226540000207
+    input_tokens: 21322
+    output_tokens: 1875
+    cost_usd: 0.030697000000000002
   unanswerable:
     answer_rate: null
     refusal_accuracy: 1.0
@@ -216,14 +216,14 @@ categories:
     probe_served_violations: 0
     model_errors: 0
     provider_errors: 0
-    p95_latency_s: 1.7676456070003042
+    p95_latency_s: 1.1903619149998121
     input_tokens: 3601
-    output_tokens: 244
-    cost_usd: 0.004821
+    output_tokens: 195
+    cost_usd: 0.004576
 tokens_per_question:
   generation:
-    input: 2069
-    output: 147
+    input: 2058
+    output: 145
   judge:
-    input: 1251
-    output: 122
+    input: 1257
+    output: 123
