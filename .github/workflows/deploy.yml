@@ -90,6 +90,7 @@ jobs:
             docker image prune -a -f
             docker builder prune -f
 
+            export GEOIP_MONTH="$(date -u +%Y-%m)"
             docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
 
             # Caddyfile is bind-mounted as a single file (docker-compose.prod.yml).

@@ -89,6 +89,7 @@ app = Celery(
     backend=settings.REDIS_URL,
     include=[
         "tasks.ai.cleanup_sessions",
+        "tasks.ai.purge_site_assistant_questions",
         "tasks.debug.ping",
         "tasks.users.send_verification_email",
         "tasks.users.send_invite_email",
@@ -114,6 +115,10 @@ app.conf.update(
         "cleanup-ai-sessions-daily": {
             "task": "tasks.ai.cleanup_sessions",
             "schedule": crontab(hour=3, minute=0),
+        },
+        "purge-site-assistant-questions-daily": {
+            "task": "tasks.ai.purge_site_assistant_questions",
+            "schedule": crontab(hour=3, minute=15),
         },
     },
 )

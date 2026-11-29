@@ -1,8 +1,10 @@
 """Grounded site-assistant pipeline: retrieve → generate → resolve citations, failing closed."""
 
 import re
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from typing import Literal
 from urllib.parse import urlsplit
 
 from jinja2 import Template
@@ -57,6 +59,23 @@ class AskResponse(BaseModel):
     answer: str
     answerable: bool
     citations: list[Citation]
+    # Set by the route once the question record is written; None if that write failed.
+    answer_id: uuid.UUID | None = None
+
+
+Outcome = Literal["answered", "refused", "short_circuited", "failed"]
+
+
+@dataclass(frozen=True)
+class AskOutcome:
+    """What `ask` served plus what the route needs to record it; model fields are None if unused."""
+
+    response: AskResponse
+    chunks: list[RetrievedChunk]
+    outcome: Outcome
+    provider: str | None = None
+    model: str | None = None
+    prompt_version: str | None = None
 
 
 @dataclass
@@ -155,7 +174,7 @@ async def ask(
     resolved: ResolvedModel,
     before_model_call: Callable[[], Awaitable[None]] | None = None,
     redaction_counts: Mapping[str, int] | None = None,
-) -> AskResponse:
+) -> AskOutcome:
     """Answer one question; raises SiteAssistantUnavailable when the pipeline itself fails.
     `before_model_call` runs only when the model will be called (the global cap hook)."""
     tracer = RedactingTracer(trace.get_tracer(__name__, tracer_provider=_tracer_provider()))
@@ -176,10 +195,10 @@ async def ask(
 
         capped: DailyCapReached | None = None
         if not reaches_model(chunks):
-            response = _unanswerable()
+            result = AskOutcome(_unanswerable(), chunks, "short_circuited")
         else:
             try:
-                response = await _generate(
+                result = await _generate(
                     tracer, span, question, persona, chunks, resolved, before_model_call
                 )
             except DailyCapReached as exc:
@@ -187,9 +206,10 @@ async def ask(
                 span.set_attribute("site_assistant.daily_cap_reached", True)
                 capped = exc
         if capped is None:
-            span.set_attribute("site_assistant.answerable", response.answerable)
-            span.set_attribute("site_assistant.citation_count", len(response.citations))
-            return response
+            span.set_attribute("site_assistant.outcome", result.outcome)
+            span.set_attribute("site_assistant.answerable", result.response.answerable)
+            span.set_attribute("site_assistant.citation_count", len(result.response.citations))
+            return result
     raise capped
 
 
@@ -201,7 +221,7 @@ async def _generate(
     chunks: list[RetrievedChunk],
     resolved: ResolvedModel,
     before_model_call: Callable[[], Awaitable[None]] | None,
-) -> AskResponse:
+) -> AskOutcome:
     try:
         prompt = await load_prompt(PROMPT_NAME)
         prepared = _prepare(prompt, resolved)
@@ -213,15 +233,27 @@ async def _generate(
     if before_model_call is not None:
         await before_model_call()
 
+    def _outcome(response: AskResponse, outcome: Outcome) -> AskOutcome:
+        return AskOutcome(
+            response,
+            chunks,
+            outcome,
+            provider=resolved.provider_name,
+            model=resolved.model_name,
+            prompt_version=prompt.version,
+        )
+
     with tracer.start_as_current_span("site_assistant.generate"):
         try:
             result = await prepared.agent.run(user_message)
         except Exception as exc:
+            # Raised calls and invalid output both land here; they're failures, not refusals.
             logger.warning("site_assistant_model_failed", error_type=type(exc).__name__)
-            return _unanswerable()
+            return _outcome(_unanswerable(), "failed")
 
     usage = result.usage
     span.set_attribute("gen_ai.usage.input_tokens", usage.input_tokens or 0)
     span.set_attribute("gen_ai.usage.output_tokens", usage.output_tokens or 0)
     with tracer.start_as_current_span("site_assistant.cite"):
-        return resolve_citations(result.output, chunks)
+        response = resolve_citations(result.output, chunks)
+    return _outcome(response, "answered" if response.answerable else "refused")

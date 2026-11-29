@@ -42,7 +42,7 @@ async def test_spans_carry_ids_and_tokens_but_no_text(exporter):
         patch.object(site_assistant, "retrieve", AsyncMock(return_value=chunks)),
         patch.object(site_assistant, "load_prompt", AsyncMock(return_value=_seeded_prompt())),
     ):
-        response = await site_assistant.ask(None, QUESTION, "funder", resolved)
+        response = (await site_assistant.ask(None, QUESTION, "funder", resolved)).response
     assert response.answer == ANSWER
 
     spans = exporter.get_finished_spans()
@@ -88,7 +88,7 @@ async def test_invalid_output_does_not_leak_into_spans(exporter, respond):
         patch.object(site_assistant, "retrieve", AsyncMock(return_value=chunks)),
         patch.object(site_assistant, "load_prompt", AsyncMock(return_value=_seeded_prompt())),
     ):
-        response = await site_assistant.ask(None, QUESTION, None, resolved)
+        response = (await site_assistant.ask(None, QUESTION, None, resolved)).response
     assert response.answerable is False
 
     spans = exporter.get_finished_spans()
@@ -116,7 +116,7 @@ async def test_pipeline_error_message_not_recorded(exporter):
 async def test_short_circuit_span_records_no_model_attributes(exporter):
     resolved = ResolvedModel(FunctionModel(_respond), "anthropic", "test-model")
     with patch.object(site_assistant, "retrieve", AsyncMock(return_value=[])):
-        response = await site_assistant.ask(None, QUESTION, None, resolved)
+        response = (await site_assistant.ask(None, QUESTION, None, resolved)).response
     assert response.answerable is False
 
     root = next(s for s in exporter.get_finished_spans() if s.name == "site_assistant.ask")

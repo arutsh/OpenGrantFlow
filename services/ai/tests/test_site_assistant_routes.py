@@ -1,5 +1,6 @@
 """Route tests for /api/v1/ai/site-assistant, one or more per specs/site-assistant scenario."""
 
+import uuid
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -18,7 +19,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from app.api import site_assistant_routes
 from app.core.config import settings
-from app.services import rate_limiter, site_assistant
+from app.services import rate_limiter, site_assistant, site_assistant_records
 from app.services.pii_redaction import redact
 from app.services.provider import ResolvedModel
 from app.services.site_retrieval import RetrievedChunk
@@ -26,6 +27,7 @@ from main import app
 from tests.evals.site_assistant_eval import seeded_prompt as _seeded_prompt
 
 ASK = "/api/v1/ai/site-assistant/ask"
+RECORD_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
 CONFIG = "/api/v1/ai/site-assistant/config"
 
 
@@ -76,6 +78,8 @@ def assistant(monkeypatch):
     }
     retrieve = AsyncMock(side_effect=lambda *a, **k: state["chunks"])
     state["retrieve"] = retrieve
+    # Record writes are covered against Postgres in test_site_assistant_records.py.
+    state["record"] = AsyncMock(return_value=RECORD_ID)
     state["redis"] = fakeredis.FakeAsyncRedis(decode_responses=True)
 
     async def _no_db():
@@ -84,6 +88,7 @@ def assistant(monkeypatch):
     app.dependency_overrides[site_assistant_routes.get_db] = _no_db
     with (
         patch.object(site_assistant, "retrieve", retrieve),
+        patch.object(site_assistant_records, "record_question", state["record"]),
         patch.object(rate_limiter, "get_redis_client", side_effect=lambda: state["redis"]),
         patch.object(site_assistant, "load_prompt", AsyncMock(return_value=_seeded_prompt())),
         patch.object(
@@ -133,6 +138,7 @@ def test_answer_returned_as_one_json_body(assistant):
         "citations": [
             {"content_id": "export", "url": "/how-it-works#export", "title": "How it works: Export"}
         ],
+        "answer_id": str(RECORD_ID),
     }
     assert "Reader type: funder" in assistant["model"].prompt_text
 
@@ -251,7 +257,12 @@ def test_unsupported_claim_returns_fixed_unanswerable_answer(assistant):
 def test_unverified_link_in_answer_fails_closed(assistant, answer):
     assistant["model"].args = {"answer": answer, "cited_chunk_ids": ["export"], "answerable": True}
     body = _ask(assistant).json()
-    assert body == {"answer": site_assistant.FALLBACK_ANSWER, "answerable": False, "citations": []}
+    assert body == {
+        "answer": site_assistant.FALLBACK_ANSWER,
+        "answerable": False,
+        "citations": [],
+        "answer_id": str(RECORD_ID),
+    }
 
 
 @pytest.mark.parametrize(
@@ -329,7 +340,12 @@ def test_citation_urls_are_stored_site_paths(assistant):
 def test_malformed_output_fails_closed(assistant):
     assistant["model"].args = {"text": "not the schema"}
     body = _ask(assistant).json()
-    assert body == {"answer": site_assistant.FALLBACK_ANSWER, "answerable": False, "citations": []}
+    assert body == {
+        "answer": site_assistant.FALLBACK_ANSWER,
+        "answerable": False,
+        "citations": [],
+        "answer_id": str(RECORD_ID),
+    }
 
 
 def test_provider_error_fails_closed(assistant):

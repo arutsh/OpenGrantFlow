@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.db.session import get_db
-from app.services import site_assistant
+from app.services import geoip, site_assistant, site_assistant_records
 from app.services.human_verification import HumanVerifier, get_human_verifier
 from app.services.pii_redaction import redact
 from app.services.provider import resolve_site_assistant_model
@@ -100,7 +100,7 @@ async def ask_route(
 
     try:
         with _cap_errors_as_http():
-            return await site_assistant.ask(
+            result = await site_assistant.ask(
                 db,
                 redaction.text,
                 body.persona,
@@ -110,3 +110,8 @@ async def ask_route(
             )
     except site_assistant.SiteAssistantUnavailable:
         raise HTTPException(status_code=503, detail={"code": "assistant_unavailable"}) from None
+
+    answer_id = await site_assistant_records.record_question(
+        redaction.text, body.persona, geoip.country_for(client_ip), result
+    )
+    return result.response.model_copy(update={"answer_id": answer_id})
