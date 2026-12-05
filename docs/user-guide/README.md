@@ -4,7 +4,7 @@
 
 **Status:** Open Grant Flow is under active development. Some features described here may still be evolving, and this guide reflects the platform's current functionality rather than a finished, locked product.
 
-**Last reviewed:** 2026-10-17
+**Last reviewed:** 2026-11-29
 
 This guide is split by audience:
 
@@ -103,7 +103,7 @@ The fastest way to report something that isn't working: click the message icon i
 
 When it's switched on, the home page of [opengrantflow.com](https://opengrantflow.com) has a question box. You don't need an account to use it. Pick whether you're asking as a grantee, a funder or a technical reader (or leave it on "Anyone"), and you'll get a short answer drawn only from the public website and guides, with links to the pages it came from. If the site doesn't cover your question, or the assistant has reached its daily limit, it points you to the main pages instead.
 
-Questions are sent to an AI provider to generate the answer and are not stored. Don't type personal details into the box. For anything about your own account or data, use the contact options below.
+Questions are sent to an AI provider to generate the answer. They are kept for up to 90 days to improve answers, with personal details such as email addresses and phone numbers removed, and are not linked to your account. Under each answer you can rate it with a thumbs up or thumbs down and, if it missed, pick what was wrong. Don't type personal details into the box. For anything about your own account or data, use the contact options below.
 
 ### 4.3 Other ways to reach us
 

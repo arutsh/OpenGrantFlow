@@ -76,6 +76,7 @@ class Settings(BaseSettings):
     RABBITMQ_URL: str = "amqp://guest:guest@localhost:5672//"
     REDIS_URL: str = "redis://localhost:6379/0"
     AI_DATABASE_URL: str
+    SITE_ASSISTANT_RETENTION_DAYS: int = 90
     EMAIL_PROVIDER: str = "console"
     MAILERSEND_API_TOKEN: str = ""
     MAILERSEND_SENDER_DOMAIN: str = ""

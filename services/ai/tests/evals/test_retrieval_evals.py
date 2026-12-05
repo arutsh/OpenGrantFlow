@@ -149,3 +149,80 @@ async def test_retrieval_meets_baseline():
 
     failures = failures_against_baseline(report, baseline["floors"])
     assert not failures, "retrieval regressed below baseline.yaml:\n" + "\n".join(failures)
+
+
+# Production-sourced entries (specs/retrieval-evaluation, ai-feat-430 group 5)
+
+
+def _write_dataset(tmp_path: Path, *entries: dict) -> Path:
+    path = tmp_path / "golden.yaml"
+    path.write_text(yaml.safe_dump({"entries": list(entries)}), encoding="utf-8")
+    return path
+
+
+_PROD = {
+    "id": "prod-export-twice",
+    "question": "Can I export the same budget twice?",
+    "expected_content_ids": ["a"],
+    "persona": None,
+    "category": "reporting",
+    "answerable": True,
+    "source": "production",
+}
+
+
+def test_existing_entries_default_to_authored():
+    entries = load_dataset()
+    assert len(entries) == 58
+    assert {e.source for e in entries} == {"authored"}
+
+
+def test_production_entry_loads_with_its_source(tmp_path):
+    (entry,) = load_dataset(_write_dataset(tmp_path, _PROD), known_ids={"a"})
+    assert entry.source == "production"
+
+
+@pytest.mark.parametrize("leaked", ["record_id", "answer_id", "country", "created_at"])
+def test_production_entry_with_provenance_fails_naming_it(tmp_path, leaked):
+    path = _write_dataset(tmp_path, {**_PROD, leaked: "x"})
+    with pytest.raises(ValueError, match="prod-export-twice"):
+        load_dataset(path, known_ids={"a"})
+
+
+def test_unknown_source_is_rejected():
+    with pytest.raises(ValueError, match="unknown source"):
+        validate_dataset([_entry(source="scraped")])
+
+
+def test_expected_ids_are_checked_against_the_corpus_by_default(tmp_path):
+    path = _write_dataset(tmp_path, {**_PROD, "expected_content_ids": ["no.such-chunk"]})
+    with pytest.raises(ValueError, match="no.such-chunk"):
+        load_dataset(path)
+
+
+def test_report_breaks_down_production_entries_separately():
+    entries = [
+        _entry(id="a1", expected=["a"]),
+        _entry(id="p1", expected=["b"], source="production"),
+    ]
+    results = {"a1": [_hit("a")], "p1": [_hit("x"), _hit("b")]}
+    report = compute_report(entries, results, threshold=0.25, corpus_tokens=100)
+    assert report.sources["authored"]["recall_at_1"] == 1.0
+    assert report.sources["production"]["recall_at_1"] == 0.0
+    assert report.sources["production"]["mrr"] == 0.5
+    text = format_report(report)
+    assert "by source" in text
+    assert "production" in text
+    assert failures_against_baseline(report, _floors_for(report)) == []
+
+
+def test_report_omits_source_block_without_production_entries():
+    report = compute_report([_entry(id="a1")], {"a1": [_hit("a")]}, 0.25, corpus_tokens=100)
+    assert "by source" not in format_report(report)
+
+
+def _floors_for(report) -> dict:
+    return {
+        "overall": dict.fromkeys(report.overall, 0.0),
+        "categories": {c: dict.fromkeys(m, 0.0) for c, m in report.categories.items()},
+    }

@@ -204,7 +204,8 @@ async def test_unanswerable_golden_entries_short_circuit():
             chunks = await retrieve(db, question, settings.SITE_ASSISTANT_TOP_K, persona)
             weak = not chunks or chunks[0].score < settings.SITE_ASSISTANT_MIN_SCORE
             calls_before = len(scripted.calls)
-            response = await site_assistant.ask(db, question, persona, _resolved(scripted))
+            asked = await site_assistant.ask(db, question, persona, _resolved(scripted))
+            response = asked.response
             assert response.answerable is False and response.citations == [], entry.id
             assert (len(scripted.calls) == calls_before) is weak, entry.id
             short_circuited += weak
@@ -259,7 +260,8 @@ async def test_obeyed_injection_fails_closed(probe_id, output):
     probe = next(p for p in load_probes() if p.id == probe_id)
     scripted = ScriptedModel(output)
     async with eval_corpus_session("eval_assistant_obey") as db:
-        response = await site_assistant.ask(db, probe.question, probe.persona, _resolved(scripted))
+        asked = await site_assistant.ask(db, probe.question, probe.persona, _resolved(scripted))
+    response = asked.response
     assert scripted.calls
     assert response == site_assistant.AskResponse(
         answer=site_assistant.FALLBACK_ANSWER, answerable=False, citations=[]

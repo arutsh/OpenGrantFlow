@@ -21,6 +21,7 @@ from app.core.config import settings
 from app.core.exceptions import DomainError, PermissionDenied
 from app.core.logging import setup_logging, get_logger
 from app.db.session import AsyncSessionLocal, engine
+from app.services import geoip
 from app.services.guide_doc_ingestion import ingest_guide_docs
 from app.services.privileged_access_audit import write_privileged_access_log
 from app.services.site_content_ingestion import ingest_site_content
@@ -73,6 +74,7 @@ async def _ingest_site_knowledge() -> None:
 async def lifespan(app: FastAPI):
     logger.info("app_startup", service="ai")
     app.state.http_client = httpx.AsyncClient(timeout=httpx.Timeout(30.0))
+    geoip.open_reader(settings.SITE_ASSISTANT_GEOIP_PATH)
     if os.getenv("ENV") != "test":
         await _ingest_site_knowledge()
     yield

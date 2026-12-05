@@ -107,6 +107,9 @@ services:
     build:
       context: .
       dockerfile: services/ai/Dockerfile
+      args:
+        # deploy.yml exports the current month so the DB-IP layer refreshes monthly.
+        GEOIP_MONTH: ${GEOIP_MONTH:-}
     container_name: ai-service
     restart: unless-stopped
     # Bind-mounted so `restart ai` reindexes freshly pulled content without a rebuild.

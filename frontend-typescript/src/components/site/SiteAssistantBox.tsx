@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { getSection } from "@/lib/siteContent";
 import { assistantSuggestions } from "@/lib/assistantSuggestions";
+import { AssistantFeedback } from "./AssistantFeedback";
 import {
   classifySiteAssistantError,
   useAskSiteAssistant,
@@ -94,9 +95,10 @@ function SuggestedQuestions({ questions, onPick }: {
   );
 }
 
-function ResultFooter({ onReset }: { onReset: () => void }) {
+function ResultFooter({ onReset, feedback }: { onReset: () => void; feedback?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5">
+      {feedback}
       <Link
         to="/contact"
         className="inline-flex min-h-10 items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-brand-navy hover:bg-brand-mist"
@@ -118,11 +120,12 @@ function ResultContainer({ children }: { children: ReactNode }) {
   return <div className="grid min-w-0 gap-2.5 border-t border-slate-200 pt-4">{children}</div>;
 }
 
-function AnswerBlock({ question, persona, answer, citations, onReset }: {
+function AnswerBlock({ question, persona, answer, citations, answerId, onReset }: {
   question: string;
   persona: SiteAssistantPersona | null;
   answer: string;
   citations: SiteAssistantCitation[];
+  answerId: string | null;
   onReset: () => void;
 }) {
   return (
@@ -145,7 +148,10 @@ function AnswerBlock({ question, persona, answer, citations, onReset }: {
           ))}
         </p>
       )}
-      <ResultFooter onReset={onReset} />
+      <ResultFooter
+        onReset={onReset}
+        feedback={answerId ? <AssistantFeedback key={answerId} answerId={answerId} /> : undefined}
+      />
     </ResultContainer>
   );
 }
@@ -277,6 +283,7 @@ export function SiteAssistantBox({ maxQuestionChars }: { maxQuestionChars: numbe
               persona={asked.persona}
               answer={answer.answer}
               citations={citations}
+              answerId={answer.answer_id}
               onReset={reset}
             />
           )}
@@ -284,7 +291,9 @@ export function SiteAssistantBox({ maxQuestionChars }: { maxQuestionChars: numbe
 
         <p className="text-xs text-slate-500">
           Questions are sent to an AI provider to generate an answer from this website&apos;s
-          content, and are not stored by us. Please don&apos;t include personal details. See our{" "}
+          content. We keep them for up to 90 days to improve answers, with personal details
+          removed and not linked to an account. Please don&apos;t include personal details. See
+          our{" "}
           <Link to="/legal#privacy-processors" className="underline hover:opacity-70">
             privacy policy
           </Link>

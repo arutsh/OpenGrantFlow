@@ -472,11 +472,7 @@ async def _ask_observed(
     """Ask once through the serving pipeline; returns the result and the cited chunks."""
     result = _empty_result(q)
     seen: dict = {}
-    real_retrieve, real_resolve = site_assistant.retrieve, site_assistant.resolve_citations
-
-    async def _retrieve(*args, **kwargs):
-        seen["chunks"] = await real_retrieve(*args, **kwargs)
-        return seen["chunks"]
+    real_resolve = site_assistant.resolve_citations
 
     def _resolve(output, chunks):
         seen["output"] = output
@@ -484,17 +480,14 @@ async def _ask_observed(
 
     calls_before, blocked_before = len(ledger.calls), ledger.blocked
     errors_before = ledger.request_errors
-    with (
-        patch.object(site_assistant, "retrieve", _retrieve),
-        patch.object(site_assistant, "resolve_citations", _resolve),
-    ):
-        response = await site_assistant.ask(db, q.question, q.persona, resolved)
+    with patch.object(site_assistant, "resolve_citations", _resolve):
+        asked = await site_assistant.ask(db, q.question, q.persona, resolved)
+    response, chunks = asked.response, asked.chunks
     result.calls = ledger.calls[calls_before:]
 
     if ledger.blocked > blocked_before:
         result.asked = False
         return result, []
-    chunks = seen["chunks"]
     if not site_assistant.reaches_model(chunks):
         result.short_circuited = True
         return result, []
